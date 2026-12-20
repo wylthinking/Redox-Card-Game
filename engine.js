@@ -9,7 +9,7 @@ export const makeCard=(formula,mol=1,template=templateForFormula(formula))=>({id
 export function createGame(playerCount=4,initialHand=5,config={}){
  const total=Math.max(2,Math.min(12,Math.round(playerCount))), cards=Math.max(4,Math.min(20,Math.round(initialHand)));
  const aiTotal=Math.max(0,Math.min(total-1,config.aiCount??total-1));
- const state={env:{ph:config.ph==='base'?'base':'acid',atmosphere:config.atmosphere==='inert'?'inert':'air'},solution:[],solids:[],gases:[],deck:buildDeck(),discard:[],hands:Array.from({length:total},()=>[]),players:Array.from({length:total},(_,i)=>({name:i===0?'你':`玩家 ${i+1}`,isAI:i>0&&i<=aiTotal})),currentPlayer:0,direction:1,actionPoints:BASE_ACTION_POINTS,burstTriggered:false,winner:null,round:1,envSwitchAvailable:true,uraniumTurns:Array(total).fill(0),uraniumEffects:[],logs:[],pendingUranium:null,settings:{playerCount:total,aiCount:aiTotal,initialHand:cards}};
+ const state={env:{ph:config.ph==='base'?'base':'acid',atmosphere:config.atmosphere==='inert'?'inert':'air'},solution:[],solids:[],gases:[],deck:buildDeck(),discard:[],hands:Array.from({length:total},()=>[]),players:Array.from({length:total},(_,i)=>({name:i===0?'你':i<=aiTotal?`AI ${i}`:`玩家 ${i+1}`,isAI:i>0&&i<=aiTotal})),currentPlayer:0,direction:1,actionPoints:BASE_ACTION_POINTS,burstTriggered:false,winner:null,round:1,envSwitchAvailable:true,uraniumTurns:Array(total).fill(0),uraniumEffects:[],logs:[],pendingUranium:null,settings:{playerCount:total,aiCount:aiTotal,initialHand:cards}};
  for(let p=0;p<total;p++)drawCards(state,p,cards);return state;
 }
 export function buildDeck(){const deck=[];for(const [kind,templates] of Object.entries(TEMPLATE_COUNTS))for(const [templateName,count] of Object.entries(templates))for(let i=0;i<count;i++)deck.push({id:uid(),templateType:kind==='utility'?'UTILITY':kind.toUpperCase(),templateName});return shuffle(deck)}
@@ -51,7 +51,7 @@ function estimateAction(state,player,card,mol){
  const risk=projectedOverflow(state,mol)?-10000:(solutionMol(state)+mol>12?-25:0);
  let reactionPotential=card.templateType==='UTILITY'?0:Math.min(5,mol*2);
  if(card.templateType!=='UTILITY') for(const reaction of REDOX_REACTIONS){const matches=reaction.oxidant===card.species.formula||reaction.reductant===card.species.formula;if(matches){const partner=reaction.oxidant===card.species.formula?reaction.reductant:reaction.oxidant;const available=state.solution.concat(state.gases,state.solids).filter(c=>c.species.formula===partner).reduce((sum,c)=>sum+c.mol,0);if(available>0)reactionPotential+=Math.min(30,available*reaction.environmentCoef+mol*reaction.oxidantCoef+mol*reaction.reductantCoef)}}
- const splitBonus=card.templateType!=='UTILITY'&&mol<card.mol?12:0;
+ const splitBonus=0;
  const win=mol>=card.mol&&before===1?5000:0;
  const passive=state.env.atmosphere==='air'&&card.species.charge===0?-4:0;
  const utility={蒸馏:8,过滤:7,洗气:7,逆转:5,铀:6,通氟:9,加钠:9}[card.species.formula]||0;
@@ -71,11 +71,12 @@ export function chooseAIAction(state,player){
   const max=Math.min(card.mol,state.actionPoints);
   for(let mol=.01;mol<=max+.0001;mol=round2(mol+.01)){
    const score=estimateAction(state,player,card,round2(mol));
-   if(!best||score>best.score)best={type:'card',index:i,mol:round2(mol),score};
+   if(!best||score>best.score||(score===best.score&&actionMolIsLarger(mol,best.mol)))best={type:'card',index:i,mol:round2(mol),score};
   }
  }
  return best;
 }
+function actionMolIsLarger(mol,current){return typeof current!=='number'||mol>current}
 export function aiTakeTurn(state,player){
  if(state.currentPlayer!==player)throw Error('AI回合顺序错误');
  let env={ph:state.env.ph,atmosphere:state.env.atmosphere},actions=[],guard=0;
