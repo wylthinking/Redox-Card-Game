@@ -2,7 +2,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check chem-data.js && node --check engine.js && node --check game.js && node --check server.js",
+    "check": "node --check chem-data.js && node --check engine.js && node --check transport.js && node --check game.js && node --check server.js",
     "test": "node self-test.mjs"
   }
 }
