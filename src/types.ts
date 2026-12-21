@@ -1,0 +1,96 @@
+import type {ServerResponse} from 'node:http';
+
+export type Phase='acid'|'base';
+export interface Environment { ph:Phase; atmosphere:'air'|'inert' }
+export interface Species {
+ formula:string;
+ state:'gas'|'solid'|'liquid'|'aqueous';
+ charge:number;
+ oxidationStates:Record<string,number>;
+ acidE0:number|null;
+ baseE0:number|null;
+ template:string|null;
+}
+export interface TemplateCard {
+ id:string;
+ templateType:'UTILITY'|'ELEMENT'|'COMPOUND';
+ templateName:string;
+}
+export interface Card extends TemplateCard { species:Species; mol:number }
+interface Coefficients {
+ environmentIon:string;
+ environmentCoef:number;
+ environmentProductCoef:number;
+ waterCoef:number;
+ waterProductCoef:number;
+}
+export interface Couple {from:string;to:string;E0:number;toCoef?:number}
+export interface HalfReaction extends Couple,Coefficients {
+ id:string;
+ element:string;
+ n:number;
+ environment:Phase;
+ estimated:boolean;
+ coefficients:Record<string,number>;
+ acid?:Couple;
+ base?:Couple;
+}
+type Term={species:string;coef:number};
+type Potential={oxidant:number;reductant:number};
+export interface Reaction extends Coefficients {
+ id:string;name:string;
+ oxidant:string;reductant:string;
+ oxidantCoef:number;reductantCoef:number;
+ reactants:Term[];products:Term[];
+ environment:Phase;
+ acidE0?:Potential;baseE0?:Potential;
+ sourceHalfReactions:[string,string];
+ deltaE:number;
+}
+export interface Choice {reaction:Reaction;groups:number;deltaE:number}
+export type Chooser=(options:Choice[])=>Choice;
+export interface Config extends Environment {playerCount:number;aiCount:number;initialHand:number}
+export interface GameState {
+ env:Environment;
+ solution:Card[];solids:Card[];gases:Card[];
+ deck:TemplateCard[];discard:TemplateCard[];
+ hands:Card[][];
+ players:{name:string;isAI:boolean}[];
+ currentPlayer:number;direction:number;actionPoints:number;
+ burstTriggered:boolean;burstCount:number;lastBurstPlayer:number|null;
+ winner:number|null;round:number;envSwitchAvailable:boolean;
+ uraniumTurns:number[];
+ uraniumEffects:{cardId:string;player:number;original:Pick<Card,'species'|'templateName'|'mol'>;remaining:number;skipFirst:boolean}[];
+ logs:{type:string;text:string;time:string;round:number;player:number;privatePlayer?:number}[];
+ pendingUranium:{player:number;utilityIndex:number}|null;
+ settings:Omit<Config,keyof Environment>;
+ oxideCarry?:Record<string,number>;
+}
+export type PublicState=Omit<GameState,'hands'|'deck'|'discard'|'settings'|'pendingUranium'|'uraniumEffects'|'oxideCarry'>&{
+ seat:number;deckCount:number;hands:(Card[]|{count:number})[];pendingUranium:{player:number}|null;
+};
+export type ClientIntent=
+ | ({type:'env'}&Environment)
+ | {type:'playCard';cardId:string;mol:number}
+ | {type:'utility'|'uraniumChoice';cardId:string;mol?:never}
+ | {type:'endTurn'};
+export type ActionPayload=ClientIntent&{revision:number};
+export type EngineIntent=
+ | ({type:'set-environment'}&Environment)
+ | {type:'play-card';player:number;cardId:string;mol:number}
+ | {type:'play-utility';player:number;index:number}
+ | {type:'uranium-target';player:number;handIndex:number}
+ | {type:'end-turn'};
+export interface Identity {code:string;playerId:string;playerToken:string}
+export interface Member extends Omit<Identity,'code'> {nickname:string;ready:boolean;seat?:number}
+export interface RoomState {
+ code:string;revision:number;config:Config;steps:number;
+ members:Member[];clients:Map<ServerResponse,Member>;
+ departed?:Set<string>;game?:GameState;timer?:NodeJS.Timeout;closed?:boolean;updated?:number;
+}
+export interface RoomView {
+ code:string;revision:number;config:Config;hostId:string;
+ phase:'game'|'lobby'|'result'|'closed';
+ members:Omit<Member,'playerToken'>[];
+ state?:PublicState;
+}

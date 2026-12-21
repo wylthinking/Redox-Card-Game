@@ -1,8 +1,17 @@
 {
   "type": "module",
   "scripts": {
+    "dev": "node --watch-path=src server.js",
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "prepare": "npm run build",
     "start": "node server.js",
-    "check": "node --check chem-data.js && node --check engine.js && node --check transport.js && node --check game.js && node --check server.js",
-    "test": "node self-test.mjs"
+    "pretest": "npm run build",
+    "test": "node self-test.mjs && node online-test.mjs",
+    "test:browser": "npm run build && node browser-test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
   }
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {createGame,makeCard,playCard,playUtility,endTurn,solutionMol,aiTakeTurn,chooseAIAction,setEnvironment,findBestReaction} from './engine.js';
-import {round2,REDOX_REACTIONS,HALF_REACTIONS,combineHalfReactions} from './chem-data.js';
-import {localTransport} from './transport.js';
+import {resolveChain,projectedSolutionMol,createGame,makeCard,playCard,playUtility,endTurn,solutionMol,aiTakeTurn,chooseAIAction,setEnvironment,findBestReaction,normalizeSpeciesForEnvironment} from './dist/engine.js';
+import {TEMPLATE_WHITELIST,MANUAL_ONLY_SPECIES,SPECIAL_REACTIONS,round2,REDOX_REACTIONS,HALF_REACTIONS,combineHalfReactions} from './dist/chem-data.js';
+import {localTransport} from './dist/transport.js';
 const autoReactions=combineHalfReactions();
 const sulfurChlorine=autoReactions.find(r=>r.oxidant==='Cl2'&&r.reductant==='SO2'&&r.environment==='acid');
 assert.ok(sulfurChlorine,'酸性 SO2/Cl2 半反应必须自动组合');
@@ -14,14 +14,19 @@ const sulfurCase=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});sulfur
 const gasMerge=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});gasMerge.gases=[makeCard('SO2',.20)];gasMerge.hands[0][0]=makeCard('SO2',.40);playCard(gasMerge,0,gasMerge.hands[0][0].id,.40);assert.equal(gasMerge.gases.length,1);assert.equal(gasMerge.gases[0].mol,.60);assert.equal(gasMerge.solution.length,0);
 const waterOnly=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});waterOnly.solution=[makeCard('H2O',20)];assert.equal(solutionMol(waterOnly),0);
 const waterAtCapacity=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});waterAtCapacity.solution=[makeCard('Fe2+',15)];waterAtCapacity.hands[0][0]=makeCard('H2O',.01);const waterPlay=playCard(waterAtCapacity,0,waterAtCapacity.hands[0][0].id,.01);assert.equal(waterPlay.burst,undefined);assert.equal(solutionMol(waterAtCapacity),15);
-const html=await readFile(new URL('./index.html',import.meta.url),'utf8');const ui=await readFile(new URL('./game.js',import.meta.url),'utf8');assert.ok(!html.includes('电子的流向，由你决定。'));assert.ok(html.indexOf('id="rules-btn"')<html.indexOf('id="settings-btn"')&&html.indexOf('id="settings-btn"')<html.indexOf('id="end-turn"'));assert.match(ui,/function cancelSetup\(/);assert.match(ui,/function abandonToStart\(/);assert.match(ui,/当前对局仍保留/);
+const html=await readFile(new URL('./index.html',import.meta.url),'utf8');const ui=await readFile(new URL('./src/game.ts',import.meta.url),'utf8');assert.ok(!html.includes('电子的流向，由你决定。'));assert.ok(html.indexOf('id="rules-btn"')<html.indexOf('id="settings-btn"')&&html.indexOf('id="settings-btn"')<html.indexOf('id="end-turn"'));assert.match(ui,/function cancelSetup\(/);assert.match(ui,/function abandonToStart\(/);assert.match(ui,/当前对局仍保留/);
 const intentState=createGame(2,5,{aiCount:1,atmosphere:'inert'});const originalPlayer=intentState.currentPlayer;const intentResult=localTransport.dispatch(intentState,{type:'set-environment',ph:'base',atmosphere:'inert'});assert.equal(intentState.env.ph,'acid');assert.equal(intentResult.state.env.ph,'base');assert.equal(localTransport.deserialize(localTransport.serialize(intentResult.state)).hands.length,2);assert.equal(originalPlayer,0);
 assert.ok(HALF_REACTIONS.length>=60);
-assert.ok(autoReactions.length>REDOX_REACTIONS.length);
+assert.ok(autoReactions.length>39&&autoReactions.length===REDOX_REACTIONS.length);
 for(const [oxidant,reductant,environment] of [['MnO4-','I-','acid'],['Cl2','Fe2+','acid'],['Cr2O7^2-','I-','acid'],['NO3-','Fe2+','acid'],['CrO4^2-','Fe(OH)2','base']]) assert.ok(autoReactions.some(r=>r.oxidant===oxidant&&r.reductant===reductant&&r.environment===environment));
 
 for(const players of [2,4,12]){const s=createGame(players,5,{aiCount:players-1});assert.equal(s.hands.length,players);assert.equal(s.hands.flat().length,players*5);assert.equal(s.deck.length+players*5,200);assert.equal(s.players.filter(p=>p.isAI).length,players-1)}
 assert.equal(round2(.1+.2),.3);
+for(const [source,target] of [['Fe3+','Fe(OH)3'],['Cu2+','Cu(OH)2'],['Mg2+','Mg(OH)2'],['Ag+','Ag2O']]){const baseState=createGame(2,5,{aiCount:1,ph:'base',atmosphere:'inert'});baseState.solution=[makeCard(source,.8)];normalizeSpeciesForEnvironment(baseState);assert.equal(baseState.solution.length,0,`${source} leaves solution in base`);assert.equal(baseState.solids[0].species.formula,target);assert.equal(solutionMol(baseState),0)}
+const aluminate=createGame(2,5,{aiCount:1,ph:'base',atmosphere:'inert'});aluminate.solution=[makeCard('Al3+',.8)];normalizeSpeciesForEnvironment(aluminate);assert.equal(aluminate.solids.length,0);assert.equal(aluminate.solution[0].species.formula,'Al(OH)4-');assert.equal(aluminate.solution[0].species.state,'aqueous');
+const alkaliCapacity=createGame(2,5,{aiCount:1,ph:'base',atmosphere:'inert'});alkaliCapacity.solution=[makeCard('Fe3+',15)];normalizeSpeciesForEnvironment(alkaliCapacity);assert.equal(solutionMol(alkaliCapacity),0);assert.equal(alkaliCapacity.solids[0].mol,15);
+const customMol=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});customMol.hands[0][0]=makeCard('Fe2+',.8);playCard(customMol,0,customMol.hands[0][0].id,.37);assert.equal(customMol.actionPoints,round2(1-.37));assert.equal(customMol.solution[0].mol,.37);
+for(const h of HALF_REACTIONS.filter(h=>h.environment==='base'&&['Fe','Cu','Mg','Mn','Cr','Ag','Al','Zn'].includes(h.element))){assert.ok(!['Fe3+','Fe2+','Cu2+','Mg2+','Mn2+','Cr3+','Ag+','Al3+','Zn2+'].includes(h.from),`unstable alkaline from ${h.id}`);assert.ok(!['Fe3+','Fe2+','Cu2+','Mg2+','Mn2+','Cr3+','Ag+','Al3+','Zn2+'].includes(h.to),`unstable alkaline to ${h.id}`)}
 let s=createGame(2,5,{aiCount:1,ph:'acid',atmosphere:'inert'});s.solution.push(makeCard('Fe2+',1,'Fe'));s.hands[0][0]=makeCard('MnO4-',1,'Mn_mO_n');const r=playCard(s,0,s.hands[0][0].id,.01);assert.ok(r.events.length);assert.ok(r.totalConsumed>=.14);assert.ok(s.logs.some(x=>x.text.includes('H+')));
 const chainState = createGame(2, 5, {ph: 'acid', atmosphere: 'inert'});
 chainState.solution.push(makeCard('Fe2+', 1), makeCard('ClO3-', 1));
@@ -73,13 +78,95 @@ for (const players of [2, 4, 12]) {
   simulations.push(stats);
 }
 
-console.log('self-test passed', JSON.stringify({
-  halfReactions: HALF_REACTIONS.length,
-  autoReactions: autoReactions.length,
-  chain: {steps: chain.events.length, totalConsumedMol: chain.totalConsumed},
-  burst: {triggered: b.burst, remainingSolutionMol: solutionMol(burst), nextPlayer: burst.currentPlayer + 1},
-  ai: {splitMol: split.mol, actionsInFixedTurn: fixedTurn.actions.length, simulations},
-}, null, 2));
+const gameAt=ph=>createGame(2,5,{aiCount:0,ph,atmosphere:'inert'});
+const displaced=gameAt('acid');
+displaced.solution=[makeCard('SO2',.37)];displaced.gases=[makeCard('SO2',.30)];
+assert.equal(resolveChain(displaced).events.length,0);
+assert.equal(displaced.solution.length,0);
+assert.deepEqual(displaced.gases.map(c=>c.mol),[.67]);
+const switching=gameAt('acid');
+switching.solution=[makeCard('Cr2O7^2-',8)];
+setEnvironment(switching,'base','inert');
+assert.equal(switching.currentPlayer,1);assert.equal(solutionMol(switching),0);
+const pair=gameAt('acid');
+pair.gases=[makeCard('SO2',.6),makeCard('SO2',.4)];
+pair.hands[0][0]=makeCard('Cl2');
+const top=pair.deck.at(-7).id,deckLength=pair.deck.length;
+const reaction=playCard(pair,0,pair.hands[0][0].id,1);
+assert.equal(reaction.events.length,1);
+const event=reaction.events[0];
+assert.deepEqual([event.deltaE,event.waterMol,event.environmentProduced,event.environmentMol,reaction.totalConsumed],[1.19,2,4,0,6]);
+assert.equal(pair.actionPoints,5);
+assert.equal(pair.gases.length,0);
+assert.deepEqual(pair.solution.map(c=>[c.species.formula,c.mol]),[['Cl-',2],['SO4^2-',1]]);
+assert.equal(solutionMol(pair),3);
+assert.equal(pair.deck.at(-1).id,top);
+assert.equal(pair.deck.length,deckLength+3-6);
+assert(pair.logs.some(l=>l.text.includes('生成 H+ 4.00 mol')&&l.text.includes('消耗 H2O 2.00 mol')));
+const over=gameAt('acid');
+over.solution=[makeCard('Na+',14)];
+over.gases=[makeCard('Cl2'),makeCard('SO2')];
+assert.equal(resolveChain(over).burst,true);
+assert.equal(over.currentPlayer,1);assert.equal(over.solution.length,0);
 
+const forms={'Fe3+':'Fe(OH)3','Fe2+':'Fe(OH)2','Cu2+':'Cu(OH)2','Mg2+':'Mg(OH)2','Mn2+':'Mn(OH)2','Cr3+':'Cr(OH)3','Ag+':'Ag2O','Al3+':'Al(OH)4-','Zn2+':'Zn(OH)4^2-'};
+for(const [source,target] of Object.entries(forms)){
+ const x=gameAt('acid');
+ x.solution=[makeCard(source,.37),makeCard(source,.43),makeCard('H2O',40),makeCard('OH-',50),makeCard('H+',40),makeCard('K+',5),makeCard('Na+',9)];
+ setEnvironment(x,'base','inert');
+ assert.equal(x.actionPoints,1);assert.equal(x.deck.length,190);
+ assert(x.logs.some(l=>l.text.includes('极碱沉淀/络合形态转换')));
+ const complex=['Al3+','Zn2+'].includes(source);
+ const cards=(complex?x.solution:x.solids).filter(c=>c.species.formula===target);
+ assert.equal(cards.length,1);assert.equal(cards[0].mol,source==='Ag+'?.4:.8);
+ assert(!x.solution.some(c=>c.species.formula===source));
+ assert.equal(solutionMol(x),complex?14.8:14);
+ assert.equal(normalizeSpeciesForEnvironment(x),0);
+ assert(autoReactions.some(r=>r.environment==='base'&&[r.oxidant,r.reductant].includes(target)),target);
+}
+for(const r of autoReactions.filter(x=>x.environment==='base')){
+ for(const p of [...r.reactants,...r.products])assert(!Object.hasOwn(forms,p.species),r.name);
+}
+const limit=gameAt('base');
+limit.solution=[makeCard('Na+',15)];
+const metal=limit.hands[0][0]=makeCard('Mg2+');
+assert.equal(projectedSolutionMol(limit,metal.species,.37),15);
+assert(!playCard(limit,0,metal.id,.37).burst);
+assert.equal(limit.solids[0].mol,.37);assert.equal(limit.actionPoints,.63);
+const al=limit.hands[0][1]=makeCard('Al3+');
+assert(playCard(limit,0,al.id,.01).burst);
 
-
+for(const ph of ['acid','base']){
+ for(const [a,b] of [['SO2','Cl2'],['H2S','Cl2'],['MnO4-','I-'],['Cr2O7^2-','Fe2+'],['NO3-','Fe2+'],['ClO-','I-'],['O2','Fe2+']]){
+  const x=gameAt(ph);
+  for(const f of [a,b]){
+   const c=makeCard(f);
+   x[c.species.state==='gas'?'gases':'solution'].push(c);
+  }
+  const best=findBestReaction(x);
+  assert(best?.deltaE>0,[ph,a,b].join(' '));
+  if(ph==='base'&&a==='Cr2O7^2-')assert.equal(best.deltaE,.43);
+  if(ph==='base'&&a==='O2')assert.equal(best.deltaE,.96);
+ }
+}
+const silver=autoReactions.find(r=>r.environment==='base'&&r.oxidant==='Ag2O'&&r.reductant==='Zn');
+assert.equal(silver.products.find(p=>p.species==='Ag').coef,2);
+assert.equal(silver.waterCoef,1);
+for(const f of MANUAL_ONLY_SPECIES)assert(!Object.values(TEMPLATE_WHITELIST).flat().includes(f));
+for(const [f,[product,n]] of Object.entries(SPECIAL_REACTIONS)){
+ const x=gameAt('acid');x.solids=[makeCard(f)];
+ normalizeSpeciesForEnvironment(x);
+ assert.equal(x.solution[0].species.formula,product);assert.equal(x.solution[0].mol,n);
+}
+const invalid=gameAt('acid');invalid.hands[0][0]=makeCard('Fe2+',.8);
+for(const n of [NaN,Infinity,0,-1,.009,.123,.81,999,'0.37'])assert.throws(()=>playCard(invalid,0,invalid.hands[0][0].id,n));
+assert.equal(invalid.actionPoints,1);
+for(const kind of ['通氟','加钠']){
+ const x=gameAt('base');x.hands[0]=[makeCard(kind)];
+ playUtility(x,0,0);assert.equal(x.winner,0);
+}
+console.log('self-test passed',JSON.stringify({
+ halfReactions:HALF_REACTIONS.length,autoReactions:autoReactions.length,
+ chain:chain.events.length,burst:b.burst,ai:simulations,stableForms:Object.keys(forms).length,
+ sulfurChlorine,commonPairs:14
+},null,2));

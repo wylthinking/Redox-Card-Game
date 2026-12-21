@@ -1,0 +1,96 @@
+import type {ClientIntent,EngineIntent,GameState,Identity,RoomView} from './types.js';
+import {dispatchIntent, deserializeGameState, serializeGameState} from './engine.js';
+
+export class LocalTransport {
+  dispatch(state:GameState, intent:EngineIntent) {
+    return dispatchIntent(state, intent);
+  }
+
+  serialize(state) {
+    return serializeGameState(state);
+  }
+
+  deserialize(payload) {
+    return deserializeGameState(payload);
+  }
+}
+
+
+export const localTransport = new LocalTransport();
+
+const storageKey='redox.room.v1';
+async function request(path:string,body:object,token?:string){
+ const response=await fetch('/api/rooms'+path,{method:'POST',
+  headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+  body:JSON.stringify(body)});
+ const data=await response.json();
+ if(!response.ok)throw Error(data.error||'房间请求失败');
+ return data;
+}
+class OnlineTransport {
+ identity:Identity|null=null;
+ controller?:AbortController;
+ onUpdate:(view:RoomView,id:string)=>void;
+ onStatus:(message:string)=>void;
+ onClose:()=>void;
+ revision=-1;
+ async enter(code,body){
+  const identity=await request(code?'/'+code+'/join':'',body);
+  localStorage.setItem(storageKey,JSON.stringify(identity));
+  this.connect(identity);
+ }
+ restore(onUpdate,onStatus,onClose){
+  Object.assign(this,{onUpdate,onStatus,onClose});
+  try{
+   const saved=JSON.parse(localStorage.getItem(storageKey));
+   if(saved?.playerToken&&/^[A-Z0-9]{6}$/.test(saved.code))this.connect(saved);
+  }catch{this.reset()}
+ }
+ reset(){
+  this.controller?.abort();
+  this.identity=null;
+  this.revision=-1;
+  localStorage.removeItem(storageKey);
+ }
+ send(op,body={}){
+  return request('/'+this.identity.code+'/'+op,body,this.identity.playerToken);
+ }
+ dispatch(intent:ClientIntent){return this.send('action',{...intent,revision:this.revision})}
+ async connect(identity:Identity){
+  this.controller?.abort();
+  this.identity=identity;
+  this.revision=-1;
+  const controller=this.controller=new AbortController();
+  const {signal}=controller;
+  while(!signal.aborted){
+   try{
+    const response=await fetch('/api/rooms/'+identity.code+'/events',{
+     headers:{Authorization:'Bearer '+identity.playerToken},signal});
+    if([401,404].includes(response.status))break;
+    if(!response.ok)throw Error('连接失败');
+    this.onStatus('');
+    let buffer='';
+    for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
+     if(signal.aborted)return;
+     buffer+=chunk;
+     let boundary;
+     while((boundary=buffer.indexOf('\n\n'))>=0){
+      const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
+      const row=frame.split('\n').find(line=>line.startsWith('data:'));
+      if(!row)continue;
+      const view=JSON.parse(row.slice(5));
+      if(view.revision<=this.revision)continue;
+      if(view.phase==='closed'){this.reset();this.onClose();return}
+      this.revision=view.revision;
+      this.onUpdate(view,identity.playerId);
+     }
+    }
+   }catch(error){if(signal.aborted)return;if(!(error instanceof TypeError))console.error(error)}
+   if(signal.aborted)return;
+   this.onStatus('连接中断，正在重连…');
+   await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+  if(!signal.aborted){this.reset();this.onClose()}
+ }
+}
+export const onlineTransport=new OnlineTransport();
