@@ -1,14 +1,29 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {withServer} from './test-server.mjs';
 
 await withServer(async origin=>{
  const api=origin+'/api/rooms';
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
- for(const path of ['index.html','style.css','game.js','engine.js','transport.js','chem-data.js']){
+ for(const path of ['index.html','style.css','game.js','account-ui.js','engine.js','transport.js','chem-data.js']){
   const asset=await fetch(origin+'/'+path);
   assert.equal(asset.status,200);
   assert(asset.headers.get('content-type').startsWith('text/'+(path.endsWith('js')?'javascript':path.split('.')[1])));
-  assert((await asset.text()).length>0);
+  const body=await asset.text();
+  assert(body.length>0);
+  if(path==='index.html')assert.match(body,/<script type="module" src="\/game\.js">/);
+  if(path.endsWith('.js')){
+   assert.doesNotMatch(body,/^\s*</);
+   assert.equal(body,await readFile(new URL('./dist/'+path,import.meta.url),'utf8'));
+   const head=await fetch(origin+'/'+path+'?v=test',{method:'HEAD'});
+   assert.equal(head.status,200);
+   assert.equal(head.headers.get('content-type'),asset.headers.get('content-type'));
+  }
+ }
+ for(const path of ['missing.js','server.js','rooms.js','accounts.js','avatar.js']){
+  const missing=await fetch(origin+'/'+path);
+  assert.equal(missing.status,404);
+  assert.doesNotMatch(await missing.text(),/<html/i);
  }
  async function post(path,body={},who,status=200){
   const res=await fetch(api+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+who?.playerToken},body:JSON.stringify(body)});
@@ -33,6 +48,21 @@ await withServer(async origin=>{
    return view;
   }};
  }
+ for(const [playerCount,initialHand,left] of [[4,25,100],[8,25,0],[9,22,2],[10,20,0],[11,18,2],[12,16,8]]){
+  const config={playerCount,initialHand,aiCount:playerCount-1,ph:'acid',atmosphere:'inert'};
+  const error=await post('',{...config,initialHand:initialHand+1},null,400);
+  assert(error.error.includes('4–'+initialHand));
+  const host=await post('',config,null,201),path='/'+host.code;
+  await post(path+'/ready',{ready:true},host);
+  await post(path+'/start',{},host);
+  const events=await stream(host),view=await events.next();
+  assert.equal(view.config.initialHand,initialHand);
+  assert.equal(view.state.deckCount,left);
+  assert.equal(view.state.hands.length,playerCount);
+  assert(view.state.hands.every(h=>(h.length??h.count)===initialHand));
+  await post(path+'/leave',{},host);await events.close();
+ }
+ console.log('联机起手上限、超限拒绝、余牌数通过');
  for(const [playerCount,aiCount] of [[2,0],[12,0],[12,11]]){
   const config={playerCount,aiCount,initialHand:10,ph:'base',atmosphere:'inert',nickname:'房主'};
   for(const bad of [{playerCount:13},{aiCount:playerCount},{initialHand:3},{initialHand:4.5}])

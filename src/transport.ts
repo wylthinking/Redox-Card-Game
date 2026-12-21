@@ -44,7 +44,7 @@ class OnlineTransport {
   try{
    const saved=JSON.parse(localStorage.getItem(storageKey));
    if(saved?.playerToken&&/^[A-Z0-9]{6}$/.test(saved.code))this.connect(saved);
-  }catch{this.reset()}
+  }catch{this.onStatus("无法读取房间记录，请检查浏览器存储设置")}
  }
  reset(){
   this.controller?.abort();
@@ -66,7 +66,7 @@ class OnlineTransport {
    try{
     const response=await fetch('/api/rooms/'+identity.code+'/events',{
      headers:{Authorization:'Bearer '+identity.playerToken},signal});
-    if([401,404].includes(response.status))break;
+    if([401,403,404].includes(response.status))break;
     if(!response.ok)throw Error('连接失败');
     this.onStatus('');
     let buffer='';

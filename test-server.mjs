@@ -1,3 +1,7 @@
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
@@ -17,13 +21,18 @@ export async function testPort(){
  throw Error('没有空闲测试端口');
 }
 
-export async function withServer(test){
- if(process.env.REDOX_TEST_ORIGIN)return test(process.env.REDOX_TEST_ORIGIN);
+export async function withServer(test,{directory,adminPassword=randomBytes(16).toString('hex'),isolated=false}={}){
+ if(!isolated&&process.env.REDOX_TEST_ORIGIN)return test(process.env.REDOX_TEST_ORIGIN);
  const port=await testPort();
+ const dataDir=directory||await mkdtemp(join(tmpdir(),'redox-data-'));
  const child=spawn(process.execPath,['server.js'],{
-  env:{...process.env,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
+  env:{...process.env,REDOX_DATA_DIR:dataDir,ADMIN_USERNAME:'test_admin',ADMIN_PASSWORD:adminPassword,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
  try{
   await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('server exited')})]);
-  await test('http://127.0.0.1:'+port);
- }finally{child.kill()}
+  child.stdout.resume();
+  await test('http://127.0.0.1:'+port,{dataDir,adminPassword});
+ }finally{
+  if(child.exitCode===null){const exit=once(child,'exit');child.kill();await exit}
+  if(!directory)await rm(dataDir,{recursive:true,force:true,maxRetries:5});
+ }
 }

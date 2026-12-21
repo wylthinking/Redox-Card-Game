@@ -48,7 +48,20 @@
  .arena{grid-template-columns:280px minmax(560px,1fr) 300px;gap:18px}
  .solution-panel{min-height:370px}
  .side-zones{gap:18px}.zone{min-height:176px}.zone-cards{font-size:14px;line-height:1.8}
- .hand{gap:8px;padding-top:12px}.card{width:112px;min-width:112px;height:132px;padding:10px}.card-symbol{font-size:23px;margin-top:14px}.card-top{font-size:8px}.card-bottom{left:10px;right:10px;bottom:8px}
+
+.hand{
+ display:flex;flex-wrap:wrap;align-content:flex-start;gap:10px;
+ min-height:164px;max-height:clamp(180px,42vh,328px);
+ overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;
+ padding:10px 4px 12px;scroll-padding:10px;
+}
+.hand .card{flex:0 0 128px;min-width:128px;height:146px;padding:10px}
+.hand .card-symbol{font-size:21px;line-height:1.3;margin-top:14px}
+.hand .card-top,.hand .card-name{font-size:11px;color:#52736c}
+.hand .card-bottom{left:10px;right:10px;bottom:10px;font:10px/1.3 monospace;color:#456960;gap:4px;white-space:nowrap}
+.hand .card:hover{transform:translateY(-3px)}
+#deal-hint{margin:12px 0 0;color:#28675d;font-size:13px;line-height:1.5}
+
  .hand-section{margin-top:22px}
  .stepper{display:block;width:100%;height:40px}
  .stepper input{display:block;width:100%;height:40px;border-radius:8px}
@@ -108,3 +121,61 @@ body[data-view="result"] .winner-screen{background:#e2efebe8}
 #restart{position:absolute;right:clamp(12px,3vw,40px);top:18px;background:#fff;color:#205f55;min-height:40px;font-size:14px}
 #last-turn-btn{margin:16px auto 0;width:100%}
 #last-turn-logs{text-align:left}
+
+/* Account controls share the same light glass and teal accents as the lab. */
+.account-bar{border-block:1px solid var(--line);padding:10px 0;margin:0 0 18px}
+.account-bar>div,.account-buttons,#profile-btn,.avatar-editor,#presets,#members>div{display:flex;align-items:center;gap:9px}
+.account-bar #guest-actions span{margin-right:auto;color:#456e66;font-size:14px}
+#profile-btn,.profile-badge,#presets button{padding:0;color:var(--ink);border:0;background:transparent;text-align:left;cursor:pointer}
+#profile-btn{min-width:0;flex:1}
+#profile-btn small{margin-left:auto;white-space:nowrap}
+#profile-btn strong,.profile-badge strong,.profile-badge small{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#profile-btn:hover strong,.profile-badge:hover strong,.upload-label:hover{text-decoration:underline}
+.account-dialog{color:var(--ink);width:min(408px,94vw);max-height:92dvh;overflow:auto;padding:clamp(18px,5vw,30px);border:1px solid #fff;border-radius:20px;background:rgba(247,252,250,.98);box-shadow:0 20px 75px #163f3924}
+.account-dialog::backdrop{background:#103b354f;backdrop-filter:blur(6px)}
+.account-dialog h2{margin:10px 0 18px;font-size:23px}
+.account-dialog form{display:grid;gap:14px}
+.account-dialog label{display:block;font-size:14px;color:#355e55;font-weight:600}
+.account-dialog input:not([type=file]),.account-dialog textarea,#admin-users select{font:inherit;font-weight:400;color:var(--ink);padding:10px;margin-top:6px;background:white;border:1px solid #c7ded7;border-radius:9px;width:100%;min-width:0}
+.account-dialog textarea{resize:vertical}
+.account-dialog small,.profile-badge small,#profile-btn small,#char-count,#members>div>small{color:#50776e;font-size:12px}
+.account-dialog [role=alert]{margin:0;font-size:14px;color:#a03929}
+.account-dialog [role=alert]:empty{display:none}
+.account-dialog .play-btn{margin:0;justify-content:center}
+.account-buttons .play-btn{flex:1}
+#char-count{float:right}
+.portrait,#avatar-preview canvas,#presets canvas{background:#daeee8;color:#216c5f;display:inline-grid;place-items:center;width:36px;height:36px;flex:none;border-radius:50%;overflow:hidden;font-size:16px;font-weight:600}
+.portrait img{display:block;width:100%;height:100%;object-fit:cover}
+#avatar-preview .portrait,#avatar-preview canvas,#public-info .portrait{width:76px;height:76px;font-size:28px}
+.avatar-editor{gap:18px}
+#presets button:hover canvas{outline:2px solid #82c3b4;outline-offset:2px}
+.account-dialog .upload-label{position:relative;cursor:pointer;color:#157160;margin-top:8px}
+.upload-label input{opacity:0;position:absolute;inset:0;width:100%;cursor:pointer}
+.upload-label:focus-within{outline:2px solid #157160}
+#admin-dialog{width:min(560px,95vw)}
+#admin-users>div{display:grid;grid-template-columns:minmax(0,1fr) 98px auto;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+#admin-users select{margin:0}
+#public-info{text-align:center;overflow-wrap:anywhere;margin-top:18px}
+#public-info p{white-space:pre-wrap;line-height:1.65}
+.profile-badge{display:grid;grid-template-columns:auto minmax(0,1fr);min-width:0;max-width:100%;align-items:center;gap:2px 8px;font-size:14px}
+.profile-badge .portrait{grid-row:auto}
+.profile-badge:has(small) .portrait{grid-row:1/3}
+#members>div{justify-content:space-between}
+#members>div>small{flex:none}
+.seat.has-profile{grid-template-columns:minmax(0,1fr);gap:4px}
+.seat b{font-size:12px;color:#41695f}
+.seat .profile-badge .portrait{width:28px;height:28px;display:grid}
+.profile-badge.compact{display:inline-flex;vertical-align:middle;gap:5px;font-size:12px;margin-left:6px;max-width:70%}
+.profile-badge.compact .portrait{width:20px;height:20px;font-size:11px}
+.log-item{overflow-wrap:anywhere}
+#result-profile .profile-badge{margin:12px auto}
+#winner-text,#turn-label{overflow-wrap:anywhere}
+@media(max-width:430px){
+ #admin-users>div{grid-template-columns:1fr auto}
+ #admin-users span{grid-column:1/-1}
+ .avatar-editor{gap:10px}
+ #avatar-preview .portrait,#avatar-preview canvas{width:58px;height:58px}
+ #presets{gap:5px}
+ #presets canvas{width:31px;height:31px}
+ #account-actions{flex-wrap:wrap}
+}

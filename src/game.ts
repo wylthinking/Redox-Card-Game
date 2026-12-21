@@ -1,5 +1,7 @@
+import {account,badge,displayName,initAccountUI,roomCredentials} from './account-ui.js';
+import type {RoomProfile} from './types.js';
 import type {Config,Environment,GameState,RoomView,PublicState,Card,ClientIntent,EngineIntent} from './types.js';
-import {createGame,nextAIIntent,solutionMol,projectedSolutionMol} from './engine.js';
+import {createGame,nextAIIntent,solutionMol,projectedSolutionMol,maxInitialHand,maxSafeMol,DECK_LIMIT} from './engine.js';
 import {round2,ELEMENT_ORDER} from './chem-data.js';
 import {localTransport,onlineTransport as online} from './transport.js';
 function $(s:'#mol-input'|'#mol-range'|'#join-code'|'#join-name'|'#host-name'):HTMLInputElement;
@@ -59,12 +61,26 @@ function setupError(field){
  const n=field.valueAsNumber;
  return Number.isInteger(n)&&n>=+field.min&&n<=+field.max?'':field.closest('label').firstChild.textContent.trim()+'请输入 '+field.min+'–'+field.max+' 的整数';
 }
+function updateDealHint(){
+ const [players,ai,hand]=setupFields;
+ const hint=$('#deal-hint');
+ if(setupError(players)){
+  hint.textContent='请输入 2–12 人以计算起手上限';
+  return;
+ }
+ const count=players.valueAsNumber;
+ ai.max=String(count-1);
+ hand.max=String(maxInitialHand(count));
+ const remaining=DECK_LIMIT-count*hand.valueAsNumber;
+ hint.textContent=count+' 人局每人最多 '+hand.max+' 张'+
+  (setupError(hand)?'':' · 发牌后牌库剩余 '+remaining+' 张');
+}
 function fillSetup(){
- const [players,ai]=setupFields;
+ updateDealHint();
  for(const field of setupFields){
   field.oninput=()=>{
    $('#setup-error').textContent='';
-   if(field===players&&!setupError(players))ai.max=String(players.valueAsNumber-1);
+   updateDealHint();
   };
   field.onblur=()=>{$('#setup-error').textContent=setupError(field)};
   field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();startGame()}};
@@ -72,6 +88,7 @@ function fillSetup(){
 }
 function startGame(){
  if($('#start-game').disabled)return;
+ updateDealHint();
  for(const field of setupFields){
   const error=setupError(field);
   if(error){field.focus();$('#setup-error').textContent=error;return}
@@ -79,12 +96,25 @@ function startGame(){
  const [playerCount,aiCount,initialHand]=setupFields.map(f=>f.valueAsNumber);
  const config={playerCount,aiCount,initialHand,...readEnvironment('initial')};
  if(roomMode)return enterRoom(config);
- clearResult();state=createGame(playerCount,initialHand,config);
+ try{state=createGame(playerCount,initialHand,config)}
+ catch(error){$('#setup-error').textContent=error.message;return}
+ clearResult();
  document.body.dataset.view='game';$('#landing-screen').classList.add('hidden');$('#setup-screen').classList.add('hidden');envReady=false;render();beginTurn()
 }
 let roomMode=false;
+let members:RoomView['members']=[];
+function profileForSeat(i:number):RoomProfile|null{
+ if(state.seat!==undefined)return members.find(m=>m.seat===i)??null;
+ if(i===0&&account)return {accountId:account.id,nickname:account.nickname,avatarUrl:account.avatarUrl,signature:account.signature};
+ return null;
+}
+function playerName(i:number){
+ const p=profileForSeat(i);
+ return p?displayName(p):state.players[i].name;
+}
 function openSinglePlayerSetup(createRoom=false){
- roomMode=createRoom===true;$('#host-field').hidden=!roomMode;$('#setup-error').textContent='';
+ updateDealHint();
+ roomMode=createRoom===true;$('#host-field').hidden=!roomMode||!!account;$('#setup-error').textContent='';
  const inGame=state!==null;
  setupOrigin=inGame?'game':'start';
  $('#setup-eyebrow').textContent=inGame?'NEW GAME　/　CURRENT GAME PRESERVED':'SINGLE PLAYER PARTY　/　GAME SETUP';
@@ -104,7 +134,7 @@ function resetToSetup(){if(resultState)return;if(online.identity)return leaveRoo
 function cancelSetup(){if(setupOrigin==='game'&&state){$('#setup-screen').classList.add('hidden');document.body.dataset.view='game';render();if(needsResult())scheduleWinner();else if(state.players[state.currentPlayer].isAI)aiTimer=setTimeout(runAI,1000);return}$('#setup-screen').classList.add('hidden');showMainMenu()}
 function abandonToStart(){if(!state)return showMainMenu();if(!window.confirm('返回开始界面会放弃当前对局，确定继续吗？'))return;showMainMenu()}
 function showMainMenu(){
- clearTimeout(aiTimer);clearResult();closeModal();state=null;envReady=false;
+ clearTimeout(aiTimer);clearResult();closeModal();state=null;envReady=false;members=[];
  for(const id of ['setup-screen','env-modal','winner-screen','last-turn-screen','rules-modal','lobby','join-screen'])hide(id);
  document.body.dataset.view='start';hide('landing-screen',false);
 }
@@ -151,7 +181,7 @@ async function enterRoom(config?:Config){
  if(!creating&&!/^[A-Z0-9]{6}$/.test(code)){target.textContent='请输入六位房间码';return}
  button.disabled=true;
  try{
-  await online.enter(code,{...config,nickname:$(creating?'#host-name':'#join-name').value});
+  await online.enter(code,{...config,...roomCredentials($(creating?'#host-name':'#join-name').value)});
  }catch(error){target.textContent=error.message}
  finally{button.disabled=false}
 }
@@ -161,6 +191,7 @@ async function leaveRoom(){
 }
 function renderRoom(view:RoomView,id:string){
  if(resultState){queuedRoom={view,id};return}
+ members=view.members;
  hide('landing-screen');hide('setup-screen');hide('join-screen');
  if(view.phase==='lobby'){
   document.body.dataset.view='lobby';hide('lobby',false);
@@ -169,7 +200,9 @@ function renderRoom(view:RoomView,id:string){
   $('#room-config').textContent=c.playerCount+' 人 · '+c.aiCount+' AI · 起手 '+c.initialHand+' 张 · '+(c.ph==='base'?'极碱':'极酸')+' · '+(c.atmosphere==='air'?'空气':'稀有气体');
   $('#members').replaceChildren(...view.members.map(m=>{
    const row=document.createElement('div');
-   row.textContent=(m.playerId===view.hostId?'房主 · ':'')+m.nickname+(m===me?'（你）':'')+(m.ready?'　已准备':'　等待准备');
+   const status=document.createElement('small');
+   status.textContent=(m.playerId===view.hostId?'房主 · ':'')+(m===me?'你 · ':'')+(m.ready?'已准备':'等待准备');
+   row.append(badge(m),status);
    return row;
   }));
   $('#ready').textContent=me.ready?'取消准备':'准备';
@@ -200,16 +233,24 @@ function renderSeats(){
  $('#seats').replaceChildren(...state.players.map((p,i)=>{
   const row=document.createElement('div');
   row.className='seat'+(i===state.currentPlayer?' active':'')+(p.isAI?' ai':'');
-  row.innerHTML='<i></i><span></span><b></b>'+(i===state.currentPlayer?'<em>当前</em>':'');
-  row.querySelector('i').textContent=String(i+1);
-  row.querySelector('span').textContent=p.name+(i===state.seat?'（你）':'');
-  const cards=state.hands[i];row.querySelector('b').textContent=(Array.isArray(cards)?cards.length:cards.count)+' 张';
+  const person=profileForSeat(i);
+  const count=document.createElement('b'),cards=state.hands[i];
+  count.textContent=(Array.isArray(cards)?cards.length:cards.count)+' 张'+(i===state.seat?' · 你':'')+(i===state.currentPlayer?' · 当前':'');
+  if(person){
+   row.classList.add('has-profile');
+   row.append(badge(person));
+  }else{
+   const number=document.createElement('i'),name=document.createElement('span');
+   number.textContent=String(i+1);name.textContent=p.name;
+   row.append(number,name);
+  }
+  row.append(count);
   return row;
  }));
 }
 function renderHand(){
  const player=humanPlayer(),hand=handOf(player);
- $('#turn-label').textContent=state.players[state.currentPlayer].name+' 的回合';
+ $('#turn-label').textContent=playerName(state.currentPlayer)+' 的回合';
  $('#hand-size').textContent=String(hand.length);
  if(state.seat===undefined&&state.currentPlayer!==player){
   $('#hand').innerHTML='<div class="waiting-hand">AI 行动中，每次间隔 1 秒。</div>';return;
@@ -220,7 +261,15 @@ function renderHand(){
 
 function pill(c:Card){return `<div class="species-pill"><strong>${pretty(c.species.formula)}</strong><small>${({aqueous:'水溶液',solid:'固体',gas:'气体',liquid:'液体'})[c.species.state]||'物种'}</small><span>${c.mol.toFixed(2)}</span></div>`}
 function cardMarkup(c:Card,i:number){const utility=c.templateType==='UTILITY';return `<article class="card ${utility?'utility-card':''}" data-index="${i}"><div class="card-top">${utility?'功能牌':c.templateName}</div><div class="card-symbol">${utility?c.species.formula:pretty(c.species.formula)}</div><div class="card-name">${utility?'实验操作':c.species.state}</div><div class="card-bottom"><span>${utility?'ACTION':c.species.state.toUpperCase()}</span><b>${c.mol.toFixed(2)} mol</b></div></article>`}
-function renderLogs(){$('#logs').innerHTML=state.logs.slice(0,45).map(x=>`<div class="log-item ${x.type}"><span class="log-time">${x.time||''}</span>${x.text}</div>`).join('')}
+function logRow(x:GameState['logs'][number]){
+ const row=document.createElement('div'),time=document.createElement('span');
+ row.className='log-item '+x.type;time.className='log-time';time.textContent=x.time||'';
+ const person=profileForSeat(x.player);
+ if(person)time.append(badge(person,true));
+ row.append(time,document.createTextNode(x.text.replace(/玩家 (\d+)/g,(label,n)=>profileForSeat(+n-1)?playerName(+n-1):label)));
+ return row;
+}
+function renderLogs(){$('#logs').replaceChildren(...state.logs.slice(0,45).map(logRow))}
 const amountField=$('#mol-input'),slider=$('#mol-range');
 function openCardModal(i){
  const player=humanPlayer();
@@ -266,7 +315,8 @@ document.querySelectorAll<HTMLButtonElement>('.quick-values button').forEach(btn
  const c=handOf(humanPlayer())[selectedIndex];
  let n=Math.min(c.mol,state.actionPoints);
  if(btn.dataset.mol==='max'){
-  while(n>0&&projectedSolutionMol(state,c.species,n)>15)n=round2(n-.01);
+  n=maxSafeMol(state,c);
+  if(!n){$('#risk-warning').textContent='当前没有可安全投放的额度';return}
  }else n=Math.min(n,Number(btn.dataset.mol));
  amountField.value=n.toFixed(2);updateRange(true);
 });
@@ -319,10 +369,12 @@ function showWinner(){
  const s=resultState,burst=s.winner===null;
  document.body.dataset.view='result';
  $('#result-label').textContent=burst?'回合结算':'实验完成';
- $('#winner-text').textContent=burst?'溶液爆仓':s.winner===(s.seat??0)?'你赢了':s.players[s.winner].name+' 获胜';
+ $('#winner-text').textContent=burst?'溶液爆仓':s.winner===(s.seat??0)?'你赢了':playerName(s.winner)+' 获胜';
+ const person=profileForSeat(burst?s.lastBurstPlayer:s.winner);
+ $('#result-profile').replaceChildren(...(person?[badge(person)]:[]));
  const event=s.logs.find(x=>x.type==='burst');
  $('#winner-detail').textContent=burst?
-  s.players[s.lastBurstPlayer].name+' · 第 '+(event?.round??s.round)+' 轮 · 溶液已清空，本回合结束':
+  playerName(s.lastBurstPlayer)+' · 第 '+(event?.round??s.round)+' 轮 · 溶液已清空，本回合结束':
   '手牌清空 · 第 '+s.round+' 轮 · 共 '+s.players.length+' 人';
  $('#continue-game').hidden=!burst||(s.seat!==undefined&&!online.identity);
  hide('winner-screen',false);
@@ -356,8 +408,10 @@ $('#join-cancel').onclick=showMainMenu;
 $('#room-start').onclick=()=>online.send('start').catch(errorNotice);
 $('#leave').onclick=leaveRoom;
 $('#setup-back').onclick=cancelSetup;$('#setup-cancel').onclick=cancelSetup;$('#setup-abandon').onclick=abandonToStart;
-document.body.dataset.view='start';
-$('#last-turn-btn').onclick=()=>{$('#last-turn-logs').innerHTML=resultState.logs.map(x=>`<div class="log-item ${x.type}"><span class="log-time">${x.time||''}</span>${x.text}</div>`).join('');$('#last-turn-screen').classList.remove('hidden')};$('#last-turn-close').onclick=()=>$('#last-turn-screen').classList.add('hidden');
+$('#last-turn-btn').onclick=()=>{
+ $('#last-turn-logs').replaceChildren(...resultState.logs.map(logRow));hide('last-turn-screen',false);
+};
+$('#last-turn-close').onclick=()=>hide('last-turn-screen');
 $('#start-game').onclick=()=>startGame();
 $('#settings-btn').onclick=resetToSetup;
 $('#confirm-env').onclick=confirmEnvironment;
@@ -373,8 +427,13 @@ $('#play-card').onclick=playHuman;
 $('#restart').onclick=async()=>{
  if(online.identity){
   if(resultState?.winner==null&&!confirm('离开将解散当前房间，确定继续吗？'))return;
-  online.send('leave').catch(()=>{});online.reset();
+  try{await online.send('leave')}catch(error){errorNotice(error)}
+  online.reset();
  }
  showMainMenu();
 };
+$('#landing-screen').inert=true;
+await initAccountUI(notify);
+$('#landing-screen').inert=false;
+document.body.dataset.view='start';
 online.restore(renderRoom,notify,onDisconnect);

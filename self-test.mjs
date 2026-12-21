@@ -1,8 +1,69 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {resolveChain,projectedSolutionMol,createGame,makeCard,playCard,playUtility,endTurn,solutionMol,aiTakeTurn,chooseAIAction,setEnvironment,findBestReaction,normalizeSpeciesForEnvironment} from './dist/engine.js';
-import {TEMPLATE_WHITELIST,MANUAL_ONLY_SPECIES,SPECIAL_REACTIONS,round2,REDOX_REACTIONS,HALF_REACTIONS,combineHalfReactions} from './dist/chem-data.js';
+import {maxInitialHand,validateInitialDeal,aiCandidates,drawCards,resolveChain,projectedSolutionMol,createGame,makeCard,playCard,playUtility,endTurn,solutionMol,aiTakeTurn,chooseAIAction,setEnvironment,findBestReaction,normalizeSpeciesForEnvironment} from './dist/engine.js';
+import {TEMPLATE_COUNTS,TEMPLATE_WHITELIST,MANUAL_ONLY_SPECIES,SPECIAL_REACTIONS,round2,REDOX_REACTIONS,HALF_REACTIONS,combineHalfReactions} from './dist/chem-data.js';
 import {localTransport} from './dist/transport.js';
+assert.equal(createGame().settings.initialHand,5);
+const deals=[[2,25,150],[4,25,100],[8,25,0],[9,22,2],[10,20,0],[11,18,2],[12,16,8]];
+for(const [players,limit,remaining] of deals){
+ assert.equal(maxInitialHand(players),limit);
+ const game=createGame(players,limit);
+ assert.equal(game.deck.length,remaining);
+ assert(game.hands.every(h=>h.length===limit));
+ assert.equal(new Set(game.hands.flat().map(c=>c.id)).size,players*limit);
+ assert.equal(game.settings.initialHand,limit);
+ for(const invalid of [limit+1,3,4.5,NaN])assert.throws(()=>createGame(players,invalid),/起手/);
+ if(remaining===0){
+  assert.equal(drawCards(game,0,1),0);
+  assert.equal(game.hands[0].length,limit);
+  game.hands[0][0]=makeCard('Na+');
+  playCard(game,0,game.hands[0][0].id,1);
+  assert.equal(drawCards(game,1,1),1);
+  assert.equal(game.hands[1].length,limit+1);
+ }
+}
+assert.throws(()=>validateInitialDeal(8,25,199),/仅剩 199/);
+assert.throws(()=>validateInitialDeal(4,5,19),/仅剩 19/);
+// Simulate an actual short deck, not just an out-of-range form submission.
+const originalFe=TEMPLATE_COUNTS.element.Fe;
+try{
+ TEMPLATE_COUNTS.element.Fe--;
+ assert.throws(()=>createGame(8,25),/仅剩 199/);
+}finally{TEMPLATE_COUNTS.element.Fe=originalFe}
+const large=createGame(8,25,{atmosphere:'inert'});
+large.hands[1]=Array.from({length:25},()=>makeCard('MnO4-'));
+const aiMols=()=>Array.from(aiCandidates(large,1),a=>a.mol).sort((a,b)=>a-b);
+assert.deepEqual(aiMols(),[.01,.1,.5,1]);
+large.solution=[makeCard('Fe2+',1.85)];
+assert.deepEqual(aiMols(),[.01,.1,.37,.5,1]);
+large.solution=[makeCard('Fe2+',1.86)];
+assert.deepEqual(aiMols(),[.01,.1,.37,.38,.5,1]);
+large.solution=[makeCard('Na+',14.63)];
+assert.deepEqual(aiMols(),[.01,.1,.37]);
+assert.equal(chooseAIAction(large,1).mol,.37);
+large.solution=[makeCard('Na+',15)];
+assert.equal(chooseAIAction(large,1),null);
+large.hands[1]=[makeCard('Fe2+')];
+large.solution=[makeCard('MnO4-',.07)];
+assert(aiMols().includes(.35));
+large.env.ph='base';
+large.solution=[makeCard('Na+',14.63)];
+large.hands[1]=[makeCard('Cr2O7^2-')];
+assert.deepEqual(aiMols(),[.01,.1,.18]);
+large.hands[1]=[makeCard('Fe3+')];
+assert.deepEqual(aiMols(),[.01,.1,.5,1]);
+large.env.ph='acid';
+large.hands[1]=Object.values(TEMPLATE_WHITELIST).flat().slice(0,25).map(f=>makeCard(f));
+large.solution=[];
+assert.equal(Array.from(aiCandidates(large,1)).length,100);
+large.solution=[makeCard('Fe2+',1.85),makeCard('MnO4-',.26),makeCard('I-',.75),makeCard('Na+',1)];
+large.solids=[makeCard('Fe',.33),makeCard('I2',.21)];
+large.gases=[makeCard('Cl2',.62),makeCard('O2',.15)];
+const candidateCount=Array.from(aiCandidates(large,1)).length;
+assert(candidateCount<500);
+const begin=performance.now();
+for(let i=0;i<100;i++)assert(chooseAIAction(large,1));
+console.log('起手边界通过',deals,'25 张不同手牌 AI 候选数',candidateCount,'100 次决策耗时 ms',Math.round(performance.now()-begin));
 const autoReactions=combineHalfReactions();
 const sulfurChlorine=autoReactions.find(r=>r.oxidant==='Cl2'&&r.reductant==='SO2'&&r.environment==='acid');
 assert.ok(sulfurChlorine,'酸性 SO2/Cl2 半反应必须自动组合');

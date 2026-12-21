@@ -1,31 +1,47 @@
 import type {RoomState,Member,ActionPayload,EngineIntent,RoomView,Config} from './types.js';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {createGame,dispatchIntent,nextAIIntent} from './engine.js';
+import {createGame,dispatchIntent,nextAIIntent,validateInitialDeal} from './engine.js';
 import {round2} from './chem-data.js';
+
+import {accountEnabled,roomProfile} from './accounts.js';
 
 const rooms=new Map<string,RoomState>();
 function requireThat(ok:unknown,message:string,status=400):asserts ok{
  if(!ok)throw Object.assign(new Error(message),{status});
 }
 function configOf({playerCount,aiCount,initialHand,ph,atmosphere}:Config){
- for(const [value,min,max] of [[playerCount,2,12],[aiCount,0,playerCount-1],[initialHand,4,10]])
-  requireThat(Number.isInteger(value)&&value>=min&&value<=max,'人数、AI 或手牌数无效');
+ validateInitialDeal(playerCount,initialHand);
+ requireThat(Number.isInteger(aiCount)&&aiCount>=0&&aiCount<playerCount,'AI 数量须为 0 至总人数减 1 的整数');
  checkEnv(ph,atmosphere);
  return {playerCount,aiCount,initialHand,ph,atmosphere};
 }
 function checkEnv(ph,atmosphere){
  requireThat(['acid','base'].includes(ph)&&['air','inert'].includes(atmosphere),'环境无效');
 }
-function member(nickname,placeholder){
- if(nickname==null||typeof nickname==="string"&&!nickname.trim())nickname=placeholder;
- requireThat(typeof nickname==='string'&&nickname.trim()&&nickname.length<=20,'昵称需为 1–20 字');
- return {nickname:nickname.trim(),playerId:randomUUID(),playerToken:randomBytes(32).toString('hex'),ready:false};
+function member({nickname,accountToken}):Member{
+ const seat={playerId:randomUUID(),playerToken:randomBytes(32).toString('hex'),ready:false};
+ if(accountToken!==undefined)return {...seat,...roomProfile(accountToken)};
+ if(nickname==null)nickname='';
+ requireThat(typeof nickname==='string','昵称须为文本');
+ nickname=nickname.replace(/[\p{Cc}\p{Cf}]/gu,'').trim();
+ requireThat(Array.from(nickname).length<=20,'昵称最多 20 字');
+ return {...seat,accountId:null,nickname:nickname||'游客',signature:'',avatarUrl:''};
+}
+export function removeBannedMember(accountId:string){
+ for(const r of rooms.values()){
+  const index=r.members.findIndex(m=>m.accountId===accountId);
+  if(index<0)continue;
+  if(index===0||r.game){closeRoom(r);continue}
+  const [removed]=r.members.splice(index,1);
+  for(const [res,m] of r.clients)if(m===removed)detach(r,res);
+  publish(r);
+ }
 }
 function summary(r:RoomState):RoomView{
  return {code:r.code,revision:r.revision,config:r.config,hostId:r.members[0].playerId,
   phase:r.closed?'closed':r.game?.winner!=null?'result':r.game?'game':'lobby',
-  members:r.members.map(({nickname,playerId,ready,seat})=>({nickname,playerId,ready,seat}))};
+  members:r.members.map(({nickname,playerId,ready,seat,accountId,signature,avatarUrl})=>({nickname,playerId,ready,seat,accountId,signature,avatarUrl}))};
 }
 function snapshot(r:RoomState,m:Member){
  const view=summary(r),s=r.game;
@@ -123,7 +139,7 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
   requireThat(match,'未知接口',404);
   const code=match[1]?.toUpperCase(),op=match[2];
   if(!code&&post){
-   const config=configOf(body),m=member(body.nickname,"房主");
+   const config=configOf(body),m=member(body);
    let id;do{id=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(id));
    const r:RoomState={code:id,config,revision:0,steps:0,members:[m],clients:new Map()};
    rooms.set(id,r);publish(r);
@@ -135,12 +151,14 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
   const humans=r.config.playerCount-r.config.aiCount;
   if(post&&op==='join'){
    requireThat(!r.game&&r.members.length<humans,'房间已满或已开始',409);
-   const m=member(body.nickname,"玩家");
+   const m=member(body);
+   requireThat(!m.accountId||!r.members.some(x=>x.accountId===m.accountId),'该账号已经入座',409);
    r.members.push(m);publish(r);
    return json({code,playerId:m.playerId,playerToken:m.playerToken});
   }
   const m=r.members.find(x=>req.headers.authorization==='Bearer '+x.playerToken);
   requireThat(m&&!r.departed?.has(m.playerId),'身份失效',401);
+  requireThat(!m.accountId||accountEnabled(m.accountId),'账号已禁用',403);
   if(!post&&op==='events'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
    res.once('close',()=>r.clients.delete(res));
@@ -169,7 +187,6 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
     r.game=createGame(c.playerCount,c.initialHand,c);
     r.members.forEach((x,i)=>{
      x.seat=i===0?0:i+c.aiCount;
-     r.game.players[x.seat].name=x.nickname;
     });
    }else requireThat(false,'未知操作',404);
    publish(r);

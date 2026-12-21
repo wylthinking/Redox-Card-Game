@@ -82,7 +82,12 @@ export type EngineIntent=
  | {type:'uranium-target';player:number;handIndex:number}
  | {type:'end-turn'};
 export interface Identity {code:string;playerId:string;playerToken:string}
-export interface Member extends Omit<Identity,'code'> {nickname:string;ready:boolean;seat?:number}
+export interface Profile {nickname:string;signature:string;avatarUrl:string}
+export interface Account extends Profile {
+ id:string;username:string;role:'user'|'admin'|'banned';createdAt:string;lastLoginAt:string|null;
+}
+export interface RoomProfile extends Profile {accountId:string|null}
+export interface Member extends Omit<Identity,'code'>,RoomProfile {ready:boolean;seat?:number}
 export interface RoomState {
  code:string;revision:number;config:Config;steps:number;
  members:Member[];clients:Map<ServerResponse,Member>;

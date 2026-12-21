@@ -1,12 +1,17 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>氧化还原牌 · REDOX</title><link rel="stylesheet" href="style.css"></head><body>
-<div id="landing-screen" class="modal"><div class="landing-card glass"><div class="brand"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></div><p class="eyebrow">REDOX LAB　/　MAIN MENU</p><h1>选择实验模式</h1><p class="subhead">在同一台设备上轮流出牌，或与好友联机。</p><div class="landing-actions"><button id="single-player-btn" class="menu-btn primary">单机 <small>2–12 人本地派对</small></button><button id="create-room-btn" class="menu-btn">创建房间 <small>设置席位与环境</small></button><button id="join-btn" class="menu-btn">加入房间 <small>输入六位房间码</small></button><button id="settings-menu-btn" class="menu-btn">设置 <small>单机对局参数</small></button></div></div></div>
-<div id="setup-screen" class="modal hidden"><div class="setup-card glass"><button id="setup-back" class="modal-close" aria-label="取消设置">×</button><div class="brand"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></div><p id="setup-eyebrow" class="eyebrow">SINGLE PLAYER PARTY　/　GAME SETUP</p><h1 id="setup-title">建立实验室牌局</h1><p id="setup-subhead" class="subhead">配置 2–12 人的单机 UNO 派对结构。</p><p class="setup-defaults">默认 4 人 · 3 AI · 起手 5 张 · 极酸 · 空气<br>回合数不限制，回合时长不限制</p><div class="setup-grid"><label id="host-field" hidden>房主昵称<input id="host-name" maxlength="20" placeholder="留空默认房主"></label><label>玩家总人数 <span class="stepper"><input id="player-count" type="number" min="2" max="12" value="4"></span></label><label>AI 数量 <span class="stepper"><input id="ai-count" type="number" min="0" max="3" value="3"></span></label><label>初始手牌 <span class="stepper"><input id="hand-count" type="number" min="4" max="10" value="5"></span></label><label>初始酸碱 <select id="initial-ph"><option value="acid">极酸 · pH 0</option><option value="base">极碱 · pH 14</option></select></label><label>气体氛围 <select id="initial-atmosphere"><option value="air">空气</option><option value="inert">稀有气体</option></select></label></div><div id="setup-error" role="alert"></div><button id="start-game" class="play-btn">开始实验 <span>→</span></button><div class="setup-secondary-actions"><button id="setup-cancel" class="menu-btn">取消</button><button id="setup-abandon" class="menu-btn hidden">返回开始界面</button></div></div></div>
+<div id="landing-screen" class="modal"><div class="landing-card glass"><div class="brand"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></div><p class="eyebrow">REDOX LAB　/　MAIN MENU</p><h1>选择实验模式</h1><p class="subhead">在同一台设备上轮流出牌，或与好友联机。</p>
+<section class="account-bar" aria-label="账号">
+ <div id="guest-actions"><span>游客模式</span><button class="chip" id="login-btn">登录</button><button class="chip" id="register-btn">注册</button></div>
+ <div id="account-actions" hidden><button id="profile-btn" title="个人资料"></button><button class="chip" id="admin-btn" hidden>用户管理</button></div>
+</section>
+<div class="landing-actions"><button id="single-player-btn" class="menu-btn primary">单机 <small>2–12 人本地派对</small></button><button id="create-room-btn" class="menu-btn">创建房间 <small>设置席位与环境</small></button><button id="join-btn" class="menu-btn">加入房间 <small>输入六位房间码</small></button><button id="settings-menu-btn" class="menu-btn">设置 <small>单机对局参数</small></button></div></div></div>
+<div id="setup-screen" class="modal hidden"><div class="setup-card glass"><button id="setup-back" class="modal-close" aria-label="取消设置">×</button><div class="brand"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></div><p id="setup-eyebrow" class="eyebrow">SINGLE PLAYER PARTY　/　GAME SETUP</p><h1 id="setup-title">建立实验室牌局</h1><p id="setup-subhead" class="subhead">配置 2–12 人的单机 UNO 派对结构。</p><p class="setup-defaults">默认 4 人 · 3 AI · 起手 5 张 · 极酸 · 空气<br>回合数不限制，回合时长不限制</p><div class="setup-grid"><label id="host-field" hidden>房主昵称<input id="host-name" maxlength="20" placeholder="留空默认游客"></label><label>玩家总人数 <span class="stepper"><input id="player-count" type="number" min="2" max="12" value="4"></span></label><label>AI 数量 <span class="stepper"><input id="ai-count" type="number" min="0" max="3" value="3"></span></label><label>初始手牌 <span class="stepper"><input id="hand-count" type="number" min="4" max="25" step="1" value="5" aria-describedby="deal-hint"></span></label><label>初始酸碱 <select id="initial-ph"><option value="acid">极酸 · pH 0</option><option value="base">极碱 · pH 14</option></select></label><label>气体氛围 <select id="initial-atmosphere"><option value="air">空气</option><option value="inert">稀有气体</option></select></label></div><div id="deal-hint" aria-live="polite"></div><div id="setup-error" role="alert"></div><button id="start-game" class="play-btn">开始实验 <span>→</span></button><div class="setup-secondary-actions"><button id="setup-cancel" class="menu-btn">取消</button><button id="setup-abandon" class="menu-btn hidden">返回开始界面</button></div></div></div>
 
 <div id="join-screen" class="modal hidden"><div class="modal-card glass">
  <button class="modal-close" id="join-cancel">×</button><h2>加入房间</h2>
  <div class="setup-grid"><label>房间码<input id="join-code" maxlength="6" placeholder="六位房间码"></label>
- <label>昵称<input id="join-name" maxlength="20" placeholder="留空默认玩家"></label></div>
+ <label>昵称<input id="join-name" maxlength="20" placeholder="留空默认游客"></label></div>
  <p id="join-error" class="error" role="alert"></p><button class="play-btn" id="join-submit">加入房间</button>
 </div></div>
 <div id="lobby" class="modal hidden"><div class="setup-card glass">
@@ -24,7 +29,41 @@
 <section class="hand-section"><div class="hand-heading"><div><p class="eyebrow">YOUR HAND　/　<em id="hand-size">5</em> 张</p><h2>实验台</h2></div><div class="hand-hint">点击手牌拆分投放，功能牌会显示对应操作</div></div><div id="hand" class="hand"></div><div class="hand-bottom"><span><i class="dot"></i> <span id="turn-label">你的回合</span></span><span>抽牌库 <b id="deck-count">200</b> 张 <span class="deck-stack">▤</span></span></div></section></main><footer><span>REDOX LAB <i>·</i> 电化学桌面</span><span>每次反应都遵循电子守恒</span></footer></div>
 <div id="env-modal" class="modal hidden"><div class="modal-card glass"><p class="eyebrow">TURN START　/　ENVIRONMENT</p><h2>选择本回合环境</h2><p class="modal-meta">免费切换一次，可能触发空气被动氧化。</p><div class="env-options"><label>酸碱<select id="turn-ph"><option value="acid">极酸 · pH 0</option><option value="base">极碱 · pH 14</option></select></label><label>气氛<select id="turn-atmosphere"><option value="air">空气</option><option value="inert">稀有气体</option></select></label></div><button id="confirm-env" class="play-btn">确认环境 <span>→</span></button></div></div>
 <div id="modal" class="modal hidden"><div class="modal-card glass"><button id="modal-close" class="modal-close">×</button><p class="eyebrow">PLAY SPECIES　/　出牌</p><h2 id="modal-name">Fe²⁺</h2><p id="modal-meta" class="modal-meta"></p><div id="split-controls" hidden><div class="quick-values"><button data-mol="0.01">0.01</button><button data-mol="0.10">0.10</button><button data-mol="0.50">0.50</button><button data-mol="1.00">1.00</button><button data-mol="max">最大安全值</button></div><label id="mol-label" for="mol-input">投放摩尔量 <b id="mol-value"></b></label><input id="mol-input" class="mol-input" type="number" min="0.01" max="1" step="0.01" value="0.01" inputmode="decimal"><input id="mol-range" aria-label="投放摩尔量" type="range" min="0.01" max="1" step="0.01" value="0.01"><div class="range-hints"><span>0.01 mol</span><span id="max-mol">1.00 mol</span></div></div><p role="alert" id="risk-warning" class="risk-warning"></p><button id="play-card" class="play-btn">投入反应池 →</button></div></div>
-<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>下家每次最多抽 5 张，超出沿当前方向传递。</li></ul></div></div>
-<div id="winner-screen" class="winner-screen hidden"><button id="restart" class="chip">返回开始界面</button><div class="winner-card glass"><span class="trophy">✦</span><p id="result-label" class="eyebrow">实验完成</p><h2 id="winner-text">你赢了</h2><p id="winner-detail"></p><button id="last-turn-btn" class="menu-btn">查看最后回合记录 <span>→</span></button><button id="continue-game" class="play-btn" hidden>继续对局</button></div></div>
+<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>下家每次最多抽 5 张，超出沿当前方向传递。</li></ul></div></div>
+<div id="winner-screen" class="winner-screen hidden"><button id="restart" class="chip">返回开始界面</button><div class="winner-card glass"><span class="trophy">✦</span><p id="result-label" class="eyebrow">实验完成</p><h2 id="winner-text">你赢了</h2><div id="result-profile"></div><p id="winner-detail"></p><button id="last-turn-btn" class="menu-btn">查看最后回合记录 <span>→</span></button><button id="continue-game" class="play-btn" hidden>继续对局</button></div></div>
 <div id="last-turn-screen" class="winner-screen hidden"><div class="winner-card glass rules-card"><button id="last-turn-close" class="modal-close">×</button><p class="eyebrow">LAST TURN / 对局记录</p><h2>最后回合记录</h2><div id="last-turn-logs" class="logs"></div></div></div>
-<script type="module" src="game.js"></script></body></html>
+
+<dialog class="account-dialog" id="auth-dialog" aria-labelledby="auth-title">
+ <button class="modal-close" aria-label="关闭">×</button>
+ <p class="eyebrow">REDOX　/　ACCOUNT</p><h2 id="auth-title">登录</h2>
+ <form id="auth-form">
+  <label>用户名<input id="username" required autocomplete="username" placeholder="3–32 字，支持中文"></label>
+  <label>密码<input id="password" required type="password" minlength="8" maxlength="128" autocomplete="current-password" placeholder="8–128 位"></label>
+  <label id="register-field">昵称<input id="register-nickname" placeholder="留空使用用户名，最多 20 字" autocomplete="nickname"></label>
+  <p role="alert"></p><button class="play-btn" id="auth-submit">登录</button>
+ </form>
+</dialog>
+<dialog class="account-dialog" id="profile-dialog" aria-labelledby="profile-title">
+ <button class="modal-close" aria-label="关闭">×</button>
+ <p class="eyebrow">REDOX　/　PROFILE</p><h2 id="profile-title">个人资料</h2>
+ <form id="profile-form">
+  <div class="avatar-editor"><div id="avatar-preview"></div><div>
+   <div id="presets"></div><label class="upload-label">上传头像<input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  </div></div>
+  <small>PNG、JPEG 或 WebP，最大 512 KB，居中裁剪为 128 × 128。</small>
+  <label>昵称<input id="nickname" required placeholder="1–20 字"></label>
+  <label>个性签名 <output id="char-count"></output><textarea rows="3" id="signature" placeholder="说说你喜欢的化学反应…"></textarea></label>
+  <p role="alert"></p>
+  <div class="account-buttons"><button type="button" id="logout" class="chip">退出登录</button><button class="play-btn" id="profile-save">保存资料</button></div>
+ </form>
+</dialog>
+<dialog class="account-dialog" id="public-dialog" aria-label="公开资料">
+ <button class="modal-close" aria-label="关闭">×</button>
+ <p class="eyebrow">REDOX　/　公开资料</p><div id="public-info"></div><p role="alert"></p>
+</dialog>
+<dialog class="account-dialog" id="admin-dialog" aria-labelledby="admin-title">
+ <button class="modal-close" aria-label="关闭">×</button>
+ <p class="eyebrow">REDOX　/　ADMIN</p><h2 id="admin-title">用户管理</h2>
+ <p role="alert"></p><section id="admin-users"></section>
+</dialog>
+<script type="module" src="/game.js"></script></body></html>

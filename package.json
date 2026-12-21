@@ -7,7 +7,7 @@
     "prepare": "npm run build",
     "start": "node server.js",
     "pretest": "npm run build",
-    "test": "node self-test.mjs && node online-test.mjs",
+    "test": "node self-test.mjs && node online-test.mjs && node accounts-test.mjs",
     "test:browser": "npm run build && node browser-test.mjs"
   },
   "devDependencies": {

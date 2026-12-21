@@ -1,23 +1,31 @@
-import {roomsApi} from './rooms.js';
+import {accountsApi,initAccounts} from './accounts.js';
+import {roomsApi,removeBannedMember} from './rooms.js';
 import http from 'node:http';
 import {randomInt} from 'node:crypto';
-import {readFile, realpath, stat} from 'node:fs/promises';
+import {readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-};
+// The compiled server and browser modules are siblings in dist/.
+// Public URLs stay at the site root. Never expose the server modules.
+const scripts = ['/game.js','/account-ui.js','/engine.js','/chem-data.js','/transport.js'];
+const assets = new Map<string, URL>([
+  ['/',new URL('../index.html',import.meta.url)],
+  ['/index.html',new URL('../index.html',import.meta.url)],
+  ['/style.css',new URL('../style.css',import.meta.url)],
+]);
+for(const url of scripts)assets.set(url,new URL('.'+url,import.meta.url));
 
-function isWithinRoot(file) {
+async function readAsset(url:URL) {
+  const file = await realpath(url);
   const relative = path.relative(root, file);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
+    throw Error('静态文件超出项目目录');
+  const body=await readFile(file);
+  if(url.pathname.endsWith('.js')&&(!body.length||/^\s*</.test(body.toString('utf8',0,128))))
+    throw Error('脚本为空或返回了 HTML');
+  return body;
 }
 
 async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
@@ -25,7 +33,11 @@ async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
     res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({ok:true}));
     return;
   }
-  if(req.url.startsWith('/api/'))return roomsApi(req,res,req.url.split('?')[0]);
+  if(req.url.startsWith('/api/')){
+    const route=req.url.split('?')[0];
+    if(route==='/api/rooms'||route.startsWith('/api/rooms/'))return roomsApi(req,res,route);
+    return accountsApi(req,res,route,removeBannedMember);
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, {Allow: 'GET, HEAD'}).end();
     return;
@@ -39,37 +51,33 @@ async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
     return;
   }
 
-  const scripts=['/chem-data.js','/engine.js','/game.js','/transport.js'];
-  if(!scripts.includes(pathname)&&!['/','/index.html','/style.css'].includes(pathname)){
+  const requested=assets.get(pathname);
+  if(!requested){
     res.writeHead(404).end('Not found');
     return;
   }
-  const requested=path.join(root,scripts.includes(pathname)?'dist':'',pathname==='/'?'index.html':pathname);
 
   try {
-    const file = await realpath(requested);
-    if (!isWithinRoot(file)) {
-      res.writeHead(403).end('Forbidden');
-      return;
-    }
-    const info = await stat(file);
-    if (!info.isFile()) {
-      res.writeHead(404).end('Not found');
-      return;
-    }
-    const body = req.method === 'GET' ? await readFile(file) : null;
-    res.writeHead(200, {
-      'Content-Type': types[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'Content-Length': body?.length ?? info.size,
-      'Cache-Control': 'no-store',
-    }).end(body);
-  } catch {
-    res.writeHead(404).end('Not found');
+    const body = await readAsset(requested);
+    const mime=scripts.includes(pathname)?'text/javascript':pathname==='/style.css'?'text/css':'text/html';
+    res.setHeader('Content-Type',mime+'; charset=utf-8');
+    res.setHeader('Content-Length',body.length);
+    res.setHeader('Cache-Control','no-store');
+    res.end(req.method==='HEAD'?undefined:body);
+  } catch(error) {
+    console.error('静态资源读取失败',pathname,error.message);
+    res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'}).end('静态资源不可用，请重新运行 npm start');
   }
 }
 function listen(host:string,port:number):Promise<http.Server> {
   return new Promise((resolve,reject)=>{
-    const server=http.createServer(handleRequest);
+    const server=http.createServer((req,res)=>{
+      const url=req.url.split('?')[0];
+      if(scripts.includes(url))res.once('finish',()=>{
+        console.log(req.method,url,res.statusCode,res.getHeader('Content-Type'));
+      });
+      return handleRequest(req,res);
+    });
     server.once('error',reject);
     server.listen(port,host,()=>{
       server.off('error',reject);
@@ -78,12 +86,14 @@ function listen(host:string,port:number):Promise<http.Server> {
   });
 }
 async function start() {
+  for(const script of scripts)await readAsset(assets.get(script));
   const override=process.env.PORT?.trim();
   const requestedHost=process.env.HOST?.trim();
   const host=requestedHost==='localhost'?undefined:requestedHost;
   if(override&&(!/^\d+$/.test(override)||Number(override)<1||Number(override)>65535))
     throw Error('PORT 必须是 1–65535 之间的整数。');
   // Some Windows ephemeral ranges include ports blocked by browser fetch.
+  await initAccounts();
   const ports=override?[Number(override)]:[3000,3001,3002,...Array.from({length:16},()=>randomInt(20000,49000))];
   for(const port of ports){
     let primary:http.Server;
@@ -100,6 +110,7 @@ async function start() {
       }
       console.log('REDOX Lab: http://localhost:'+actual);
       console.log('Health: http://localhost:'+actual+'/api/health');
+      console.log('Browser modules: '+scripts.join(', ')+' → dist/');
       return;
     }catch(error){
       if(primary)await new Promise(resolve=>primary.close(resolve));
