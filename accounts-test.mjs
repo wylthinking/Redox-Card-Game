@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {crc32,deflateSync} from 'node:zlib';
 import {withServer} from './test-server.mjs';
 
@@ -45,19 +45,25 @@ try{
  process.env.REDOX_DATA_DIR=bootstrap;
  delete process.env.ADMIN_USERNAME;delete process.env.ADMIN_PASSWORD;
  const {initAccounts}=await import('./dist/accounts.js');
- let messages=0;
+ let messages=0,firstSecret;
  const log=console.log;
  try{
   console.log=message=>{if(message.startsWith('首次管理员'))messages++};
   await initAccounts();
+  firstSecret=JSON.parse(await read('bootstrap/secret.json')).AUTH_SECRET;
+  assert(typeof firstSecret==='string'&&/^[0-9a-f]{64}$/.test(firstSecret));
   await initAccounts();
+  assert(firstSecret===JSON.parse(await read('bootstrap/secret.json')).AUTH_SECRET);
  }finally{console.log=log}
  assert.equal(messages,1);
  const records=JSON.parse(await read('bootstrap/users.json'));
  assert.equal(records.length,1);
  assert.equal(records[0].role,'admin');
  assert.notEqual(records[0].username,'admin');
- console.log('One-time administrator bootstrap passed');
+ await writeFile(join(bootstrap,'secret.json'),'{}');
+ await assert.rejects(initAccounts,/secret.json/);
+ assert.equal(await read('bootstrap/secret.json'),'{}');
+ console.log('One-time administrator bootstrap, 32-byte secret reuse and invalid file protection passed');
  await withServer(async base=>{
   origin=base;
   await patch('auth/profile',{nickname:'x'},null,401);
@@ -91,13 +97,18 @@ try{
   const file=await readFile(join(directory,'avatars',id+'.png'));
   assert.deepEqual(Buffer.from(await picture.arrayBuffer()),file);
   assert.equal(file.readUInt32BE(16),128);assert.equal(file.readUInt32BE(20),128);
-  for(const path of ['/data/users.json','/data/sessions.json','/data/avatars/'+id+'.png','/accounts.js',
+  for(const path of ['/data/secret.json','/.env.local','/data/users.json','/data/sessions.json','/data/avatars/'+id+'.png','/accounts.js',
    '/api/avatars/..%2Fusers.json','/api/avatars/%5c..%5csessions.json','/api/avatars/'+id+'.png']){
    assert.equal((await fetch(origin+path)).status,404,path);
   }
   const raw=await read('users.json'),sessions=await read('sessions.json');
   assert(!raw.includes(credentials.password)&&!raw.includes(adminPassword)&&!raw.includes('base64')&&!raw.includes(file.toString('base64')));
   assert(!sessions.includes(token));
+  const secret=JSON.parse(await read('secret.json')).AUTH_SECRET;
+  assert(secret!==firstSecret&&!sessions.includes(secret)&&!raw.includes(secret));
+  const hashed=createHash('sha256').update(token).digest('hex');
+  const expected='v1:'+createHmac('sha256',Buffer.from(secret,'hex')).update(hashed).digest('hex');
+  assert(JSON.parse(sessions).some(s=>s.digest===expected));
   const users=JSON.parse(raw);
   assert.equal(users.length,2);
   for(const u of users)assert.match(u.passwordHash,/^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$/);
@@ -107,11 +118,16 @@ try{
   remember=(await login()).token;
   assert.notEqual(remember,token);
   admin=(await post('auth/login',{username:'test_admin',password:adminPassword})).token;
+  // Simulate one existing pre-upgrade session alongside a newly keyed session.
+  const legacy=JSON.parse(await read('sessions.json'));
+  legacy.find(s=>s.accountId===id).digest=createHash('sha256').update(remember).digest('hex');
+  await writeFile(join(directory,'sessions.json'),JSON.stringify(legacy));
   console.log('Account APIs passed: register/login/logout, validation, private storage, PNG, type/size/path checks');
  },options);
  await withServer(async base=>{
   origin=base;
   assert.equal((await get('auth/me',remember)).user.avatarUrl,avatar);
+  assert(JSON.parse(await read('sessions.json')).every(s=>s.digest.startsWith('v1:')));
   const {users}=await get('admin/users',admin);
   assert.equal(users.length,2);
   const target='admin/users/'+id;

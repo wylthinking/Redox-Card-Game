@@ -122,7 +122,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   console.log('Profile passed: register, admin panel, logout, presets, 512 KB limit, WebP crop, PNG and system codecs');
  }
  await click('#create-room-btn');
- assert.equal(await js("document.querySelector('#hand-count').value"),'5');
+ assert(await js("['player-count','ai-count','hand-count','initial-ph','initial-atmosphere'].every(id=>!document.getElementById(id).value)"));
  assert(!await visible('#setup-abandon'));
  for(const field of ['#player-count','#ai-count','#hand-count']){
   for(const val of ['','1','-1','4.5','999']){
@@ -268,17 +268,17 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  assert(won,'未完成双人终局');
  await delay(450);assert(!await visible('#winner-screen'));
  for(const client of [{js,click,wait},guest]){
-  await client.wait("document.body.dataset.view==='result'");
-  assert(await client.js("document.querySelector('#restart').getBoundingClientRect().top<55&&document.querySelector('#restart').getBoundingClientRect().right>innerWidth-50"));
+  await client.wait("document.body.dataset.view==='game'&&document.getElementById('winner-screen').offsetWidth>0");
+  assert(await client.js("document.querySelector('#restart').offsetWidth>0&&!document.querySelector('#host-review').offsetWidth&&document.querySelector('.arena').offsetWidth>0"));
   if(context)await client.wait("document.querySelector('#result-profile').innerText.includes('实验员')&&document.querySelector('#result-profile img')?.naturalWidth===128");
   await client.click('#last-turn-btn');
   assert(await client.js("document.querySelector('#last-turn-logs').innerText.includes('获得胜利')"));
   await client.click('#last-turn-close');
  }
  await click('#restart');await wait("document.body.dataset.view==='start'");
- await delay(500);assert.equal(await guest.js('document.body.dataset.view'),'result');
+ await delay(500);assert.equal(await guest.js('document.body.dataset.view'),'game');
  await guest.send('Page.reload');await delay(350);
- await guest.wait("document.body.dataset.view==='result'");
+ await guest.wait("document.body.dataset.view==='game'&&document.getElementById('winner-screen').offsetWidth>0");
  await guest.click('#last-turn-btn');
  assert(await guest.js("document.querySelector('#last-turn-logs').innerText.includes('获得胜利')"));
  await guest.click('#last-turn-close');await guest.click('#restart');await guest.wait("document.body.dataset.view==='start'");
@@ -297,6 +297,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  assert.equal(await js("document.querySelector('#deck-count').innerText"),'0');
  const seats=await js("document.querySelector('#seats').innerText");
  await click('#settings-btn');assert(await visible('#setup-abandon'));
+ assert(await js("['player-count','ai-count','hand-count','initial-ph','initial-atmosphere'].every(id=>!document.getElementById(id).value)"));
  assert(await js("document.querySelector('#setup-abandon').offsetTop===document.querySelector('#setup-cancel').offsetTop"));
  await click('#setup-back');assert.equal(await js("document.querySelector('#seats').innerText"),seats);
  if(await js("!!document.querySelector('.utility-card')")){
@@ -304,7 +305,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  }
  await click('.card:not(.utility-card)');await type('#mol-input','0.37');await click('#play-card');
  assert(await js("document.querySelector('#ap').innerText.includes('0.63')"));
- await click('#end-turn');await delay(500);
+ await click('#end-turn');await delay(500);await click('#learn-btn');assert(await js("!document.querySelector('#actions button')"));await click('#learn-panel [data-dismiss]');
  assert(await js("document.querySelector('#reaction-state').innerText.includes('等待')"));
  await delay(750);assert(await js("document.querySelector('#reaction-state').innerText.includes('出牌')"));
  // Finish a real hot-seat game. Choose a four-species hand and pass other seats.
@@ -328,16 +329,19 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
     }
    }
    if(q('#env-modal').offsetWidth)click('#confirm-env');
-   click('#settings-btn');click('#start-game');
+   click('#settings-btn');q('#player-count').value=12;q('#ai-count').value=0;q('#hand-count').value=4;click('#start-game');
   }
   return false
  })()`);
  assert(finished);
  await delay(450);assert(!await visible('#winner-screen'));
- await wait("document.body.dataset.view==='result'");
+ await wait("document.body.dataset.view==='game'&&document.getElementById('winner-screen').offsetWidth>0");
  await click('#last-turn-btn');assert(await visible('#last-turn-screen'));
  assert(await js("document.querySelector('#last-turn-logs').innerText.includes('获得胜利')"));
  await click('#last-turn-close');assert(await visible('#winner-screen'));assert(!await visible('#landing-screen'));
+ assert(await visible('.arena'));await click('#all-hands');
+ assert.equal(await js("document.querySelectorAll('#review-hands strong').length"),12);
+ await click('#winner-close');assert(!await visible('#winner-screen'));assert(await visible('#review-hands'));
  await click('#restart');assert(await visible('#landing-screen'));
  // Stage the pre-burst board only. The unchanged engine handles the environment conversion.
  await click('#single-player-btn');await type('#player-count','2');await type('#ai-count','0');await click('#start-game');
@@ -352,11 +356,96 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   };
   document.querySelector('#turn-ph').value='base';
  })()`);
- await click('#confirm-env');await wait("document.body.dataset.view==='result'");
- assert(await visible('#continue-game'));
- await click('#last-turn-btn');assert(await js("document.querySelector('#last-turn-logs').innerText.includes('爆仓')"));
- await click('#last-turn-close');await click('#continue-game');
+ await click('#confirm-env');await delay(1150);
+ assert(!await visible('#winner-screen'));
+ assert(await js("document.body.dataset.view==='game'&&document.querySelector('#logs').innerText.includes('爆仓')&&document.querySelectorAll('.seat')[1].classList.contains('active')"));
  assert(await visible('#env-modal'));await click('#confirm-env');
  assert.equal(await js("document.querySelector('#capacity').innerText"),'0.00');
- console.log('Browser passed: burst settlement and continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, slider, mobile, room, reload, local, AI');
+ await click('#settings-btn');await click('#start-game');
+ assert.deepEqual(await js("['.seat','.seat.ai','#hand .card'].map(s=>document.querySelectorAll(s).length)"),[4,3,5]);
+ assert.equal(await js("document.getElementById('deck-count').textContent"),'180');
+ await click('#confirm-env');
+ // Stage only the input cards. Exercise the real selection, UI dispatch and advance paths.
+ const runUtilities=await js(`(async()=>{
+  const q=s=>document.querySelector(s),click=s=>q(s).click();
+  const {localTransport:t}=await import('./transport.js');
+  const {makeCard}=await import('./engine.js');
+  const {UTILITY_CARDS}=await import('./chem-data.js');
+  const out=[];
+  for(const kind of UTILITY_CARDS){
+   click('#settings-btn');q('#ai-count').value=0;click('#start-game');
+   const dispatch=t.dispatch;
+   t.dispatch=function(s,a){
+    t.dispatch=dispatch;s.hands[0][0]=makeCard(kind);s.hands[0][1]=makeCard('Fe2+');
+    return dispatch.call(this,s,a);
+   };
+   click('#confirm-env');click('#hand .card');
+   if(q('#split-controls').offsetWidth||q('#play-card').disabled)throw Error(kind);
+   click('#play-card');
+   if(kind==='铀'){
+    if(!q('.uranium-choice')||q('#hand-size').innerText!=='5')throw Error('铀待选');
+    click('.uranium-choice button');
+   }
+   out.push([kind,q('.seat b').innerText.split(' ')[0],q('#deck-count').innerText,!!q('#env-modal').offsetWidth]);
+   click('#confirm-env');
+  }
+  return out;
+ })()`);
+ for(const [kind,count,deck,next] of runUtilities){
+  const mass=['通氟','加钠'].includes(kind);
+  assert.deepEqual([+count,+deck,next],[mass||kind==='逆转'?5:4,mass?176:kind==='逆转'?179:180,true],kind);
+ }
+ assert.equal(runUtilities.length,7);
+ await click('#learn-btn');await click('#info-tab');
+ await click('#end-turn');await js("document.querySelector('#turn-ph').value='base'");
+ await click('#confirm-env');
+ assert(await js("document.getElementById('half-count').innerText.includes('极碱')"));
+ assert.equal(await js("document.querySelectorAll('#half-list article').length"),await js("(async()=> (await import('./chem-data.js')).HALF_REACTIONS.filter(h=>h.environment==='base').length)()"));
+ await type('#red-filter','Fe(OH)2');
+ assert(await js("document.getElementById('half-list').innerText.includes('Fe(OH)3')"));
+ await click('#record-btn');assert(await js("document.querySelector('#export-records').disabled"));
+ await click('#record-panel [data-dismiss]');await click('#learn-panel [data-dismiss]');
+ await click('#settings-btn');await type('#ai-count','0');await click('#start-game');
+ await js(`(async()=>{
+  const {localTransport:t}=await import('./transport.js');
+  const {makeCard}=await import('./engine.js'),dispatch=t.dispatch;
+  t.dispatch=function(s,a){
+   t.dispatch=dispatch;s.hands[0]=[makeCard('MnO4-',.37,'Mn_mO_n')];
+   s.solution=[makeCard('Fe2+',1.85)];return dispatch.call(this,s,a);
+  };
+ })()`);
+ await click('#env-actions');
+ assert.equal(await js("document.querySelectorAll('#actions article:first-child button:not(:disabled)').length"),4);
+ await click('#info-tab');
+ const halfCount=ph=>js("(async()=> (await import('./chem-data.js')).HALF_REACTIONS.filter(h=>h.environment==='"+ph+"').length)()");
+ assert.equal(await js("document.querySelectorAll('#half-list article').length"),await halfCount('acid'));
+ await type('#ox-filter','MnO4-');
+ assert(await js("document.querySelector('#half-list').innerText.includes('1.51 V')"));
+ await type('#ox-filter','');await click('#actions-tab');
+ await click('#actions article:first-child button:nth-child(2)');
+ assert(!await js("document.querySelector('#hand').innerText.includes('Mn_mO_n')"));
+ await js("[...document.querySelectorAll('#actions button')].find(b=>b.innerText.startsWith('0.37')).click()");
+ assert.equal(await js("document.querySelector('#mol-input').value"),'0.37');
+ await click('#play-card');await click('#record-btn');
+ assert(await js("['氧化','还原','总式','1.85 mol e⁻','0.37 mol','Fe2+','H+'].every(t=>document.querySelector('#records').innerText.includes(t))"));
+ await wait("document.querySelector('#winner-screen').offsetWidth");
+ for(const id of ['record-panel','learn-panel']){
+  await click(id==='record-panel'?'#record-btn':'#learn-btn');
+  const p=await js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return {x:r.x+20,y:r.y+20}})()");
+  for(const [type,x,y] of [['mousePressed',p.x,p.y],['mouseMoved',300,350],['mouseReleased',300,350]]){
+   await send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  }
+  assert(await js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return r.x>0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1&&r.y!=="+(p.y-20)+"})()"));
+  await click('#'+id+' [data-fold]');assert(!await visible('#'+id+' .window-content'));await click('#'+id+' [data-fold]');
+ }
+ const exported=await js(`(async()=>{
+  const original=HTMLAnchorElement.prototype.click;let name,blob;
+  HTMLAnchorElement.prototype.click=function(){name=this.download;blob=fetch(this.href).then(r=>r.arrayBuffer())};
+  document.querySelector('#export-records').click();HTMLAnchorElement.prototype.click=original;
+  const data=new Uint8Array(await blob);return [name,[...data.slice(0,3)],new TextDecoder().decode(data)];
+ })()`);
+ assert.match(exported[0],/^redox-log-\d{8}-\d{4}\.csv$/);assert.deepEqual(exported[1],[239,187,191]);
+ assert(exported[2].includes('MnO4-')&&exported[2].includes('1.85')&&exported[2].includes('Fe3+'));
+ console.log('7 utility clicks, empty defaults, host hands, action choices, half filters, drag/fold, CSV passed');
+ console.log('Browser passed: burst continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, slider, mobile, room, reload, local, AI');
 }));

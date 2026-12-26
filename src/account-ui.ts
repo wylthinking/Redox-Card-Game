@@ -21,6 +21,7 @@ export function roomCredentials(nickname:string){
 async function api(path:string,method='GET',body?:object){
  const blob=body instanceof Blob;
  const response=await fetch('/api/'+path,{method,
+  signal:path==='auth/me'?AbortSignal.timeout(6000):undefined,
   headers:{...(token&&!path.startsWith('users/')?{Authorization:'Bearer '+token}:{}),
    ...(body?{'Content-Type':blob?body.type:'application/json'}:{})},
   body:blob?body:JSON.stringify(body)

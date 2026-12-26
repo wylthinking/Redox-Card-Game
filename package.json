@@ -2,12 +2,13 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch-path=src server.js",
-    "check": "tsc --noEmit",
+    "check": "node --check server.js && tsc --noEmit",
     "build": "tsc",
     "prepare": "npm run build",
     "start": "node server.js",
     "pretest": "npm run build",
     "test": "node self-test.mjs && node online-test.mjs && node accounts-test.mjs",
+    "test:startup": "node startup-test.mjs",
     "test:browser": "npm run build && node browser-test.mjs"
   },
   "devDependencies": {

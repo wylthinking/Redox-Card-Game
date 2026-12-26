@@ -28,8 +28,17 @@ export async function withServer(test,{directory,adminPassword=randomBytes(16).t
  const child=spawn(process.execPath,['server.js'],{
   env:{...process.env,REDOX_DATA_DIR:dataDir,ADMIN_USERNAME:'test_admin',ADMIN_PASSWORD:adminPassword,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
  try{
-  await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('server exited')})]);
-  child.stdout.resume();
+  await new Promise((resolve,reject)=>{
+   let output='';
+   child.stdout.setEncoding('utf8');
+   child.stdout.on('data',function ready(chunk){
+    output+=chunk;
+    if(!output.includes('REDOX Lab: http://localhost:'+port))return;
+    child.stdout.off('data',ready);child.stdout.resume();resolve();
+   });
+   child.once('error',reject);
+   child.once('exit',()=>reject(Error('server exited before listening')));
+  });
   await test('http://127.0.0.1:'+port,{dataDir,adminPassword});
  }finally{
   if(child.exitCode===null){const exit=once(child,'exit');child.kill();await exit}

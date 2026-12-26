@@ -1,3 +1,4 @@
+import {recordsCSV} from './dist/records.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {withServer} from './test-server.mjs';
@@ -5,13 +6,13 @@ import {withServer} from './test-server.mjs';
 await withServer(async origin=>{
  const api=origin+'/api/rooms';
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
- for(const path of ['index.html','style.css','game.js','account-ui.js','engine.js','transport.js','chem-data.js']){
+ for(const path of ['index.html','style.css','game.js','account-ui.js','panels.js','records.js','engine.js','transport.js','chem-data.js']){
   const asset=await fetch(origin+'/'+path);
   assert.equal(asset.status,200);
   assert(asset.headers.get('content-type').startsWith('text/'+(path.endsWith('js')?'javascript':path.split('.')[1])));
   const body=await asset.text();
   assert(body.length>0);
-  if(path==='index.html')assert.match(body,/<script type="module" src="\/game\.js">/);
+  if(path==='index.html')assert.match(body,/<script type="module" src="\/game\.js"[^>]*>/);
   if(path.endsWith('.js')){
    assert.doesNotMatch(body,/^\s*</);
    assert.equal(body,await readFile(new URL('./dist/'+path,import.meta.url),'utf8'));
@@ -144,12 +145,17 @@ await withServer(async origin=>{
    assert(view.state.pendingUranium);assert.equal(view.state.actionPoints,0);
    await act({type:'endTurn'},400);
    await act({type:'uraniumChoice',cardId:uranium.id},400);
+   await act({type:'uraniumChoice',cardId:target.id,mol:1},400);
    await act({type:'uraniumChoice',cardId:target.id});view=await streamA.next();
    assert.equal(view.state.currentPlayer,1);assert.equal(view.state.hands[0].length,9);
    assert.equal(view.state.uraniumTurns[0],5);
    const streamB=await stream(peer),other=await streamB.next();
    assert(!JSON.stringify(other).includes(target.id));
    assert(!other.state.logs.some(l=>l.text.includes('跃迁为')));
+   assert(!recordsCSV(other.state.logs,()=> 'B').includes('跃迁为'));
+   assert(recordsCSV(view.state.logs,()=> 'A').includes('跃迁为'));
+   assert.equal(other.state.turn,2);assert.equal(other.state.deckCount,180);
+   assert.deepEqual(other.state.hands[0],{count:9});
    await streamB.close();testedUranium=true;
   }
   await post(path+'/leave',{},host);await streamA.close();

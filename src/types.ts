@@ -37,7 +37,22 @@ export interface HalfReaction extends Couple,Coefficients {
 }
 type Term={species:string;coef:number};
 type Potential={oxidant:number;reductant:number};
-export interface Reaction extends Coefficients {
+
+export interface DirectedHalf {
+ id:string;from:string;to:string;equation:string;n:number;E0:number;estimated:boolean;
+ coefficients:Record<string,number>;
+}
+export interface ReactionDetail {
+ oxHalf:DirectedHalf;redHalf:DirectedHalf;totalEquation:string;n:number;
+}
+export interface LogRecord extends Partial<ReactionDetail> {
+ type:string;text:string;time:string;round:number;turn:number;player:number;actor:string;
+ privatePlayer?:number;env:Environment;playedMol?:number;playedCard?:string;
+ groups?:number;deltaE?:number;electronTransfer?:number;reward?:number;totalConsumed?:number;
+ consumed?:Record<string,number>;produced?:Record<string,number>;
+ passive?:boolean;burst?:boolean;utility?:boolean;
+}
+export interface Reaction extends ReactionDetail, Coefficients {
  id:string;name:string;
  oxidant:string;reductant:string;
  oxidantCoef:number;reductantCoef:number;
@@ -61,7 +76,7 @@ export interface GameState {
  winner:number|null;round:number;envSwitchAvailable:boolean;
  uraniumTurns:number[];
  uraniumEffects:{cardId:string;player:number;original:Pick<Card,'species'|'templateName'|'mol'>;remaining:number;skipFirst:boolean}[];
- logs:{type:string;text:string;time:string;round:number;player:number;privatePlayer?:number}[];
+ turn:number;logs:LogRecord[];
  pendingUranium:{player:number;utilityIndex:number}|null;
  settings:Omit<Config,keyof Environment>;
  oxideCarry?:Record<string,number>;

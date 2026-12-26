@@ -111,15 +111,10 @@ button:disabled{opacity:.55;cursor:not-allowed}
 #members div,.uranium-choice button{background:#edf7f3;padding:10px;border:1px solid var(--line);border-radius:9px;font-size:14px;color:var(--ink);overflow-wrap:anywhere}
 .uranium-choice{display:grid;gap:6px}
 #notice{position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:16px;color:white;background:#235c54;z-index:40;pointer-events:none}
-body[data-view="result"] .winner-screen{background:#e2efebe8}
 @media(max-width:1240px){.arena{grid-template-columns:minmax(180px,1fr) minmax(0,2fr)}.side-zones{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto}}
 @media(max-width:650px){.app-shell{padding:0 12px}.environment,.zone-title{flex-wrap:wrap}.zone-cards{margin-left:0;overflow-wrap:anywhere}.setup-card{overflow-y:auto}.modal-card,.winner-card{min-width:0}}
 
 .setup-defaults{color:#496e67;font-size:12px;line-height:1.7;margin:6px 0}
-#winner-screen{padding:70px 0 12px;overflow:auto}
-#winner-screen .winner-card{max-height:calc(100dvh - 92px)}
-#restart{position:absolute;right:clamp(12px,3vw,40px);top:18px;background:#fff;color:#205f55;min-height:40px;font-size:14px}
-#last-turn-btn{margin:16px auto 0;width:100%}
 #last-turn-logs{text-align:left}
 
 /* Account controls share the same light glass and teal accents as the lab. */
@@ -179,3 +174,59 @@ body[data-view="result"] .winner-screen{background:#e2efebe8}
  #presets canvas{width:31px;height:31px}
  #account-actions{flex-wrap:wrap}
 }
+
+/* Table tools and non-blocking review */
+.topbar{height:auto;min-height:74px;flex-wrap:wrap;padding-block:12px;gap:10px}
+.tool-launch,#winner-screen,#review-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tool-launch{font-size:13px}
+.tool-launch .chip,#restart{background:#e3f5ee;color:#166454;border-color:#a9d3c6}
+.turn-tools{margin-left:auto}
+#winner-screen,#review-tools{padding:10px 16px;margin-top:10px;color:#245d53;font-size:14px}
+#winner-screen{border:1px solid #95caba;background:linear-gradient(115deg,#d8f2e8ef,#ffffffd9)}
+#winner-screen #result-profile .profile-badge{margin:0}
+#winner-text{font-size:20px}
+#winner-close{margin-left:auto}
+#review-tools input{accent-color:#217669;vertical-align:middle}
+#review-hands{max-height:46dvh;overflow:auto;padding:12px;border-bottom:1px solid var(--line)}
+#review-hands .hand{margin:8px 0 18px}
+#review-hands strong{display:block;overflow-wrap:anywhere}
+#env-actions{margin-bottom:10px;font-size:13px}
+.lab-window{position:fixed;z-index:2;top:clamp(8px,15dvh,132px);width:min(390px,calc(100vw - 20px));max-height:78dvh;
+ display:flex;flex-direction:column;overflow:hidden;background:#fbfffdF5;border:1px solid #badbd1;
+ box-shadow:0 12px 42px #214e4430;font-size:13px;line-height:1.55;color:#214e46;overflow-wrap:anywhere}
+.lab-window.front{z-index:3}
+#learn-panel{right:16px}
+#record-panel{left:16px}
+.lab-window header,.lab-window nav,.filters{display:flex;align-items:center;gap:6px}
+.lab-window header{cursor:move;background:#d9efe8;touch-action:none;user-select:none;padding:8px 12px;flex:none}
+.lab-window header strong{margin-right:auto;font-size:15px}
+.lab-window header strong:before{content:"⠿";color:#608e82;margin-right:10px}
+.lab-window button,.filters>*{cursor:pointer;color:#146150;background:#fafffd;border:1px solid #c5ded7;border-radius:9px;padding:6px 10px;font:inherit}
+.lab-window header button{padding:3px 9px}
+.lab-window button:disabled{cursor:not-allowed;opacity:.65;background:#eef2f1;color:#526964}
+.lab-window button:hover:not(:disabled),.lab-window button[aria-pressed=true]{background:#246f60;color:white}
+.lab-window.folded .window-content{display:none}
+.window-content{overflow:auto;overscroll-behavior:contain;padding:0 14px 10px;max-height:54dvh}
+.lab-window nav{position:sticky;top:0;background:#fbfffd;padding:10px 0;z-index:1}
+.lab-window nav button,.filters>*{flex:1;min-width:0}
+.filters input{cursor:text}
+.lab-window article,#last-turn-logs article{padding:10px 0;border-bottom:1px solid #dbeae6;display:grid;gap:5px}
+.lab-window p,#last-turn-logs p{margin:0;color:#3b605a}
+#half-count{margin:0 0 8px}
+#actions article{display:flex;flex-wrap:wrap}
+#actions strong{width:100%}
+#actions small{display:block}
+#actions{padding-bottom:4px}
+#records b,#last-turn-logs b{color:#176553;background:#e6f6ef;padding:6px;border-radius:6px}
+#last-turn-logs{height:min(54dvh,500px);font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+#last-turn-screen .winner-card{width:min(610px,calc(100vw - 24px))}
+@media(max-width:600px){
+ .tool-launch .chip{padding:6px 9px}
+ .turn-tools{margin:0;gap:6px}
+ #learn-panel{right:10px}
+ #record-panel{left:10px}
+ .lab-window{top:10px}
+ .window-content{max-height:46dvh}
+}
+
+#boot-error{position:fixed;z-index:50;top:12px;left:5%;width:90%;padding:14px;background:#fff5e6;color:#853a19;border:1px solid #e4c89f;border-radius:12px;text-align:center}

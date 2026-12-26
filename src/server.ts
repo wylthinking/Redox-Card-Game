@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
 // The compiled server and browser modules are siblings in dist/.
 // Public URLs stay at the site root. Never expose the server modules.
-const scripts = ['/game.js','/account-ui.js','/engine.js','/chem-data.js','/transport.js'];
+const scripts = ['/game.js','/account-ui.js','/panels.js','/records.js','/engine.js','/chem-data.js','/transport.js'];
 const assets = new Map<string, URL>([
   ['/',new URL('../index.html',import.meta.url)],
   ['/index.html',new URL('../index.html',import.meta.url)],
@@ -86,7 +86,15 @@ function listen(host:string,port:number):Promise<http.Server> {
   });
 }
 async function start() {
-  for(const script of scripts)await readAsset(assets.get(script));
+  // Fail before publishing an address if a browser import is missing from the allowlist.
+  for(const [route,asset] of assets){
+    const body=await readAsset(asset);
+    if(!scripts.includes(route))continue;
+    for(const [,name] of body.toString('utf8').matchAll(/(?:from\s*|import\s*)['"](\.[^'"]+)['"]/g)){
+      const path=new URL(name,'http://localhost'+route).pathname;
+      if(!scripts.includes(path))throw Error(route+' 引用了未托管的前端模块 '+name);
+    }
+  }
   const override=process.env.PORT?.trim();
   const requestedHost=process.env.HOST?.trim();
   const host=requestedHost==='localhost'?undefined:requestedHost;
@@ -94,7 +102,8 @@ async function start() {
     throw Error('PORT 必须是 1–65535 之间的整数。');
   // Some Windows ephemeral ranges include ports blocked by browser fetch.
   await initAccounts();
-  const ports=override?[Number(override)]:[3000,3001,3002,...Array.from({length:16},()=>randomInt(20000,49000))];
+  const fixed=override&&Number(override)!==3000;
+  const ports=fixed?[Number(override)]:[3000,3001,3002,...Array.from({length:16},()=>randomInt(20000,49000))];
   for(const port of ports){
     let primary:http.Server;
     try{
@@ -114,7 +123,8 @@ async function start() {
       return;
     }catch(error){
       if(primary)await new Promise(resolve=>primary.close(resolve));
-      if(error.code!=='EADDRINUSE'||override)throw error;
+      if(fixed||!['EADDRINUSE','EACCES'].includes(error.code))throw error;
+      console.warn('端口 '+port+' 已被占用或不可用，尝试下一个端口。');
     }
   }
   throw Error('未找到可用端口，请设置 PORT。');

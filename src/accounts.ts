@@ -1,4 +1,4 @@
-import {createHash,randomBytes,randomUUID,scrypt,timingSafeEqual} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomUUID,scrypt,timingSafeEqual} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -14,7 +14,11 @@ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const avatarFile=(user:User)=>join(dir,'avatars',user.id+'.png');
 const maxBytes=512*1024;
 const lifetime=7*24*60*60*1000;
-const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
+const secretFile=join(dir,'secret.json');
+let authSecret:Buffer;
+// Wrap the existing token digest so valid pre-upgrade sessions migrate without raw tokens.
+const keyedDigest=(hash:string)=>'v1:'+createHmac('sha256',authSecret).update(hash).digest('hex');
+const digest=(token:string)=>keyedDigest(createHash('sha256').update(token).digest('hex'));
 let users:User[]=[],sessions:Session[]=[];
 class ApiError extends Error{
  constructor(message:string,public status=400){super(message)}
@@ -66,10 +70,25 @@ async function makeUser(username:string,password:string,nickname:string,role:Acc
  return {id:randomUUID(),username,passwordHash:'scrypt:'+salt+':'+hash.toString('hex'),
   nickname,signature:'',avatarUrl:'',role,createdAt:new Date().toISOString(),lastLoginAt:null};
 }
-export async function initAccounts(){
+function createOnce(file:string,contents:string){
+ try{writeFileSync(file,contents,{flag:'wx',mode:0o600})}
+ catch(e){if(e.code!=='EEXIST')throw e}
+}
+export function prepareLocalData(){
  mkdirSync(join(dir,'avatars'),{recursive:true,mode:0o700});
- if(existsSync(usersFile))users=JSON.parse(readFileSync(usersFile,'utf8'));
- if(existsSync(sessionFile))sessions=JSON.parse(readFileSync(sessionFile,'utf8'));
+ if(!existsSync(secretFile))createOnce(secretFile,JSON.stringify({AUTH_SECRET:randomBytes(32).toString('hex')}));
+ let secret:unknown;
+ try{secret=JSON.parse(readFileSync(secretFile,'utf8')).AUTH_SECRET}catch{}
+ if(typeof secret!=='string'||!/^[0-9a-f]{64}$/.test(secret))
+  throw Error('本地 secret.json 无效，请从备份恢复。未覆盖原文件。');
+ authSecret=Buffer.from(secret,'hex');
+ createOnce(usersFile,'[]');
+ createOnce(sessionFile,'[]');
+}
+export async function initAccounts(){
+ prepareLocalData();
+ users=JSON.parse(readFileSync(usersFile,'utf8'));
+ sessions=JSON.parse(readFileSync(sessionFile,'utf8'));
  if(!Array.isArray(users)||!Array.isArray(sessions)||users.some(u=>!uuid.test(u.id)))
   throw Error('账号文件格式无效');
  if(!users.length){
@@ -80,7 +99,7 @@ export async function initAccounts(){
   if(!process.env.ADMIN_USERNAME||!process.env.ADMIN_PASSWORD)
    console.log('首次管理员（仅显示一次） '+username+(process.env.ADMIN_PASSWORD?'（密码来自环境变量）':' / '+password));
  }
- saveSessions(sessions);
+ saveSessions(sessions.map(s=>/^[a-f0-9]{64}$/.test(s.digest)?{...s,digest:keyedDigest(s.digest)}:s));
 }
 function safe({passwordHash,...account}:User):Account{return account}
 function profile({nickname,signature,avatarUrl}:User):Profile{return {nickname,signature,avatarUrl}}

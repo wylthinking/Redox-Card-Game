@@ -153,6 +153,15 @@ export const SPECIAL_REACTIONS:Record<string,[string,number]>={
 const gcd=(a,b)=>{while(b){const t=a%b;a=b;b=t;}return a;};const lcm=(a,b)=>Math.abs(a*b)/gcd(a,b);
 const validateCombined=(c:Record<string,number>)=>{const atoms:Record<string,number>={};let charge=0;for(const[f,v]of Object.entries(c)){if(f==='e-')continue;for(const[e,n]of Object.entries(atomCounts(f)))atoms[e]=(atoms[e]||0)+v*n;charge+=v*chargeOf(f);}return Object.values(atoms).every(v=>Math.abs(v)<1e-7)&&Math.abs(charge)<1e-7;};
 // Signed coefficients: positive on the left, negative on the right.
+// E0 is always the tabulated reduction potential, including for the reversed half.
+export function directedHalf(half:HalfReaction,reverse=false){
+ const {id,n,E0,estimated}=half;
+ const coefficients=Object.fromEntries(Object.entries(half.coefficients).map(([f,v])=>[f,reverse?-v:v]));
+ const side=(sign:number)=>Object.entries(coefficients).filter(([,v])=>sign*v>0)
+  .map(([f,v])=>(Math.abs(v)===1?'':Math.abs(v))+f).join(' + ');
+ return {id,n,E0,estimated,coefficients,from:reverse?half.to:half.from,to:reverse?half.from:half.to,
+  equation:side(1)+' → '+side(-1)};
+}
 export function combineHalfReactions(){
  const out:Reaction[]=[],seen=new Set();
  for(const environment of ['acid','base'] as const){
@@ -175,7 +184,9 @@ export function combineHalfReactions(){
    const reactants=side(1),products=side(-1);
    const display=parts=>parts.map(p=>(p.coef===1?'':p.coef)+p.species).join(' + ');
    const potentials={oxidant:ox.E0,reductant:red.E0};
-   out.push({id:'auto:'+ox.id+'+'+red.id,name:display(reactants)+' → '+display(products),
+   const totalEquation=display(reactants)+' → '+display(products);
+   out.push({id:'auto:'+ox.id+'+'+red.id,name:totalEquation,totalEquation,n:electrons,
+    oxHalf:directedHalf(red,true),redHalf:directedHalf(ox),
     oxidant,reductant,oxidantCoef:c[oxidant],reductantCoef:c[reductant],reactants,products,environment,environmentIon,
     environmentCoef:Math.max(0,c[environmentIon]||0),environmentProductCoef:Math.max(0,-(c[environmentIon]||0)),
     waterCoef:Math.max(0,c.H2O||0),waterProductCoef:Math.max(0,-(c.H2O||0)),

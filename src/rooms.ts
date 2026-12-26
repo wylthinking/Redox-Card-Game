@@ -48,7 +48,7 @@ function snapshot(r:RoomState,m:Member){
  if(!s||r.closed)return view;
  const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
  view.state={env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns,
-  seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
+  turn:s.turn,seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
   hands:s.hands.map((h,i)=>i===m.seat?h:{count:h.length}),
   pendingUranium:s.pendingUranium?.player===m.seat?{player:m.seat}:null};
  return view;
@@ -86,6 +86,7 @@ function apply(r:RoomState,intent:EngineIntent){
 }
 function action(r:RoomState,m:Member,a:ActionPayload){
  const s=r.game,player=m.seat;
+ requireThat(a.type==='playCard'||!('mol' in a),'只有物种牌可指定投放量');
  requireThat(s&&s.winner===null&&player===s.currentPlayer,'当前无法行动',409);
  requireThat(a.revision===r.revision,'对局已更新，请重试',409);
  if(s.pendingUranium){
@@ -133,7 +134,7 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
    let raw='';req.setEncoding('utf8');
    for await(const chunk of req){raw+=chunk;requireThat(raw.length<=8192,'请求过长',413)}
    body=JSON.parse(raw||'{}');
-   requireThat(body&&typeof body==='object','请求无效');
+   requireThat(body&&typeof body==='object'&&!Array.isArray(body),'请求无效');
   }
   const match=path.match(/^\/api\/rooms(?:\/([A-Z0-9]{6})(?:\/(join|ready|start|leave|events|action))?)?$/i);
   requireThat(match,'未知接口',404);
