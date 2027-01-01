@@ -10,30 +10,53 @@ npm start
 node server.js
 ```
 
-三个入口均会编译现有源码，启动前端、账号和房间服务。缺少编译工具时会自动通过 npm 安装已有开发依赖，首次安装需要联网或已有 npm 缓存。没有第三方运行依赖。打开终端打印的本次地址，保留终端，按 Ctrl+C 停止。请勿直接双击 index.html。
+三个入口均会编译现有源码，启动前端、账号和房间服务。缺少编译工具时会自动通过 npm 安装已有开发依赖，首次安装需要联网或已有 npm 缓存。Node 服务使用 tsx 运行 TypeScript。打开终端打印的本次地址，保留终端，按 Ctrl+C 停止。请勿直接双击 index.html。
 
 **第一次正式启动时请立即保存终端中的随机管理员账号和密码。** 无需配置环境变量或手工生成密钥。管理员只在用户库为空时初始化，密码仅显示一次。所有本地账号文件均由服务自动创建。
 
 默认同时绑定 127.0.0.1 和 ::1，依次尝试 3000、3001、3002，若都被占用则尝试 20000–48999 范围的随机空闲端口。端口必须在两个回环地址上都可用。IPv6 不可用时只监听 IPv4。请核对地址栏端口，旧服务可能仍在 3000 运行。
 
-## 启动自检
+## 运行与目录
 
-把下面的端口替换为终端实际打印的端口。健康接口应返回 `{"ok":true}`，脚本应返回 HTTP 200 和 JavaScript 类型。
+浏览器通过 Vite 加载原生 TypeScript 和现有 HTML、CSS，游戏仍由 DOM 动态更新。Node 用 tsx 执行同一套共享规则，通过 POST 接收意图、SSE 推送各席位快照。单机可在开发页面独立运行。注册、资料和房间需要 Node 服务。
+
+| 位置 | 职责 |
+| --- | --- |
+| `src/shared/types.ts`、`protocol.ts` | 物种、手牌、对局、动作与公开快照的类型和运行时校验 |
+| `src/shared/chem-data.ts`、`formula.ts`、`half-reactions.ts` | 物种和白名单、拆式与守恒校验、半反应电势和自动组合 |
+| `src/shared/engine.ts`、`bomb.ts`、`records.ts` | 单机与联机共用的结算、王炸、结构化记录与 CSV |
+| `src/client/main.ts`、`ui/` | 页面入口、牌桌交互、学习与动画 |
+| `src/client/` 其余模块 | 滚轮、手牌分组、溶液漂浮、浮窗、导出、账号、单机与联机传输 |
+| `src/server/` | HTTP 入口、房间、SSE、账号与头像。房间及持久化私有类型在 `types.ts` |
+
+### 开发方式
+
+首次在项目目录运行 `npm ci`，然后用两个终端分别执行下列命令。
+
+```powershell
+# 终端一，先启动 Node
+npm run server
+
+# 终端二，再启动 Vite
+npm run dev
+```
+
+浏览器打开 Vite 打印的地址，通常是 http://127.0.0.1:5173 。开发服务只监听本机，启动时在 3000–3002 查找氧还健康接口，将同源 `/api` 请求和 SSE 转给它。如果同时运行多个版本、切换后端端口或使用随机端口，请在第二个终端指定实际端口，例如 `$env:REDOX_API_PORT="3100"; npm run dev`。代理在启动时选定目标，改端口后需重启 Vite。修改服务端或共享规则后也请重启 Node，避免前后端版本不一致。重启 Node 会清空内存房间。
+
+`npm run server` 自动构建缺失的前端入口，已有 `dist/client` 时复用上次的构建。要在 Node 端口查看最新页面，用 `npm start` 重新构建并启动。Node 提供构建时生成的首页及其引用的哈希资源。根目录的旧 JS 入口只转向同一份 TS 源码。开发入口是 `/src/client/main.ts`，构建后资源位于 `/assets/`。不需要手工创建 .env 文件。
+
+### 启动自检
+
+把下面的端口替换为终端实际打印的端口。健康接口应返回 `{"ok":true}`，首页应包含带哈希的脚本地址。
 
 ```powershell
 curl.exe http://localhost:3001/api/health
-curl.exe http://127.0.0.1:3001/api/health
-curl.exe -I http://localhost:3001/game.js
-curl.exe -i http://localhost:3001/game.js | Select-Object -First 12
+curl.exe -s http://localhost:3001/ | Select-String '/assets/'
 ```
-
-首页从站点根路径加载 `/game.js`。服务端将它和 `/engine.js`、`/chem-data.js`、`/transport.js`、`/account-ui.js`、`/panels.js`、`/records.js` 映射到 `dist/` 的编译产物，启动时检查文件，收到脚本请求后打印路径、状态码和类型。若首页能打开但按钮无响应，请核对终端打印的端口。旧版服务可能仍能提供首页却对 `/game.js` 返回 404。请使用当前服务地址并刷新页面。
 
 - 指定端口可执行 `$env:PORT="3100"; npm start`。指定 3000 时保留默认的端口回退策略，其他显式端口发生冲突时会明确报错。清除覆盖可执行 `Remove-Item Env:PORT -ErrorAction SilentlyContinue`。
 - 局域网联机可在主机上执行 `$env:HOST="0.0.0.0"; npm start`。其他设备使用主机局域网 IP 和实际端口。检查 Windows 防火墙中 Node 的专用网络入站权限。默认回环模式只供本机使用。不要把同一房间的 localhost 与 IP 地址混用于刷新重连，身份存储按来源隔离。
 - 两位玩家请使用两个浏览器配置文件或独立浏览器。房主创建 2 人、0 AI 的房间，另一位用房间码加入。双方准备后由房主开始。详见[联机协议](MULTIPLAYER-PLAN.md)。
-
-根目录的四个同名 JS 文件仅供直接托管项目根目录的旧服务使用，转入 `dist/` 下的模块。修改逻辑请编辑 `src/` 内的 TypeScript 文件，然后重新构建。新版 Node 服务直接返回编译产物。
 
 ## 账号与头像
 
@@ -41,7 +64,7 @@ curl.exe -i http://localhost:3001/game.js | Select-Object -First 12
 
 首次启动可同时设置环境变量 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD`。缺少的值由服务端随机生成，仅首次初始化时在终端显示，请当场保存。以后启动不会覆盖管理员或重发密码。首次启动自动生成 32 字节随机 AUTH_SECRET 并以十六进制保存在 `data/secret.json`，后续启动复用。会话文件存 HMAC-SHA256 保护的令牌摘要，升级时自动迁移旧摘要。备份时保留该密钥，密钥丢失后需要重新登录。默认使用项目内的 `data/users.json`、`data/sessions.json` 和 `data/avatars/<用户 UUID>.png`。整个 `data/` 与 `.env*` 已被 Git 忽略。新服务仅提供白名单静态文件。**请勿用其他静态服务器共享含账号数据的目录**。可在启动前用 `REDOX_DATA_DIR` 指定项目外的私有目录，后续启动沿用同一目录。只允许一个服务进程写入同一目录。备份时请妥善保管整个目录。
 
-账号模块在 `src/accounts.ts`，头像校验在 `src/avatar.ts`，界面逻辑在 `src/account-ui.ts`。密码使用加盐 scrypt。登录令牌由 32 个随机字节生成，服务端只保存摘要，7 天后过期，登出立即失效。浏览器使用本地存储，请在共享设备上退出账号。默认服务使用本地 HTTP，跨设备传输账号凭据应使用 HTTPS。当前没有聊天、密码找回和跨进程同步。游客可独立入房，禁用针对账号身份。
+账号模块在 `src/server/accounts.ts`，头像校验在 `src/server/avatar.ts`，界面逻辑在 `src/client/accounts-ui.ts`。密码使用加盐 scrypt。登录令牌由 32 个随机字节生成，服务端只保存摘要，7 天后过期，登出立即失效。浏览器使用本地存储，请在共享设备上退出账号。默认服务使用本地 HTTP，跨设备传输账号凭据应使用 HTTPS。当前没有聊天、密码找回和跨进程同步。游客可独立入房，禁用针对账号身份。
 
 ### 账号 API
 
@@ -77,8 +100,8 @@ curl.exe -i http://localhost:3001/game.js | Select-Object -First 12
 
 - 基础额度 1.00 mol。每步以两个半反应电子数的最小公倍数 n 乘实际组数 groups。整条连锁求和后四舍五入到 0.01 mol，最多奖励 5.00 mol。环境离子和水不加电子数。塞牌继续按总消耗向下取整，包含环境离子的净消耗或生成量，每人每次最多抽 5 张。
 - 功能牌、被动反应和爆仓均无奖励。游离离子超过 15.00 mol 只清空溶液并立即换人。获胜后仍保留牌桌，可关闭横幅、查看最后回合或导出记录。仅单机终局开放查看全部手牌。联机中各玩家独立离开。
-- 左上角可打开两个浮窗，拖动标题栏移动。学习面板中的可行操作可选取手牌和计量临界值，再用出牌框确认。信息页按当前酸碱列出半反应，按元素或化学式筛选。E° 始终采用还原电势，氧化半反应按实际失电子方向显示。
-- 对局记录按最新在前显示。清屏只清左侧摘要。终局 CSV 按时间顺序输出，含 UTF-8 BOM。每个反应步骤记录两条半反应、总式、组数、转移电子及物料明细。统计整次行动的电子数和奖励时请筛选 chain 汇总行，避免重复累计。联机仅导出当前席位可见事件。
+- 左上角可打开两个浮窗，拖动标题栏移动。手牌浮窗的出牌和学习书签共用当前手牌与环境。E° 始终采用还原电势，氧化半反应按实际失电子方向显示。
+- 对局记录按最新在前显示。终局 CSV 按时间顺序输出，含 UTF-8 BOM。每个反应步骤记录两条半反应、总式、组数、转移电子及物料明细。统计整次行动的电子数和奖励时请筛选 chain 汇总行，避免重复累计。联机仅导出当前席位可见事件。
 
 单机和联机都按总人数（含 AI）计算每人上限 `min(25, floor(200 / 总人数))`。默认仍为 5 张。改变人数时面板会显示上限和预计余牌，超限时保留输入并提示修改。发牌前会再检查实际库存，不能足额发牌就取消开局。
 
@@ -108,14 +131,23 @@ curl.exe -i http://localhost:3001/game.js | Select-Object -First 12
 - 系统开启减少动态效果时使用静态牌桌。切到后台会清理临时特效，重连直接恢复当前状态。溶液卡片占用超过区域面积的 60% 或空间不足时自动排列，可滚动查看。
 - 宽度不超过 767px 或高度不超过 520px 时，漂浮更新至少间隔 30ms。大局发牌和大量摸牌用牌背及数量代表整批。对手摸牌只展示张数。漂浮碰撞只调整画面，所有反应和胜负仍由引擎结算。
 
-## 开发与验证
+## 检查与回归
 
-- `npm run dev` 监听 src 变动，重新编译并重启服务。重启会清空内存房间。
-- `npm run check` 检查 server.js 语法并运行 tsc --noEmit。当前 strict 为 false。
-- `npm run build` 编译 src 下的 TypeScript 到 dist。根目录 server.js 仅负责启动，静态路由将 /game.js 等浏览器脚本映射到 dist。
-- `npm test` 构建并执行 `node self-test.mjs` 、`node online-test.mjs` 和 `node accounts-test.mjs`，包含化学、AI 候选剪枝、起手与库存边界、健康检查、静态资源、多人联机、账号权限、会话和头像测试。
-- `npm run test:startup` 以隔离临时数据目录启动 npm、Node 和 Windows 批处理入口，检查端口占用回退、健康接口、脚本 MIME 和密钥复用。
-- `npm run test:browser` 使用已安装的 Edge 启动两个独立的临时浏览器配置文件，检查注册与资料、游客联机、公开资料、输入、25 张手牌的换行与滚动拆分、SSE 联机、刷新、终局和控制台。该命令同时执行 motion-test.mjs，检查滚轮输入、分摞、飞牌、翻面、产物、拥挤和减少动态效果等。可用 BROWSER_PATH 指定 Chromium 浏览器程序。
-- 联机和浏览器测试默认启动独立服务。要验证本地已运行的实例，在另一个终端设置 `$env:REDOX_TEST_ORIGIN="http://localhost:3001"` 后运行 `node browser-test.mjs`。外部实例模式下浏览器跳过注册和账号写入，账号 API 自测始终使用临时目录。
+| 命令 | 用途 |
+| --- | --- |
+| `npm run check` | `tsc --noEmit`。禁止隐式 any，异常按 unknown 检查。原有 DOM 和阶段性状态仍未开启严格空值检查。 |
+| `npm run build` | Vite 构建到 `dist/client`，再做类型检查。旧版根层 dist 文件不参与运行。 |
+| `npm run self-test` | tsx 执行 `src/shared/self-test.ts`，也支持 `node self-test.mjs`。 |
+| `npm run test:online` | 真实 HTTP 与 SSE、2–12 席位、权限与隐私、版本、重连、AI、王炸。 |
+| `npm run test:accounts` | 管理员初始化、资料与头像、会话和禁用。 |
+| `npm test` | 构建、共享规则、联机及账号回归。 |
+| `npm run test:startup` | 验证 npm、Node、Windows 批处理入口、端口回退及实际 Vite 代理的 POST 和 SSE。 |
+| `npm run test:browser` | 先测构建后页面，再用 Vite 实测双客户端、账号、牌桌、滚轮和动效，检查控制台。使用本机 Edge 或 `BROWSER_PATH` 指定的 Chromium。 |
+
+默认测试使用临时目录。指定 `REDOX_TEST_ORIGIN` 可对正在运行的同版本实例运行联机测试或浏览器测试，浏览器会跳过账号写入。账号测试始终使用隔离目录。
+
+## 迁移与回退
+
+迁移前分支为 `backup/pre-vite-b6697a8`。需要旧版时可用 `git worktree add --detach ../redox-before-vite backup/pre-vite-b6697a8` 在新目录检出并执行 `npm start`，保留当前工作区。此电脑另有同级目录 `Redox-Migration-b6697a8-1798774570728`，其中 `00-playable` 含旧版 JS、源码和启动脚本，`01-vite` 到 `05-final` 保存各阶段源码。复制所需阶段到独立目录，运行 `npm ci`。中间阶段用于对照和局部测试，完整前后端请选择 `00-playable`、`04-server` 或 `05-final`。备份均不含账号数据、头像和密钥。不要让不同实例同时写同一数据目录。
 
 [化学组合与极碱形态审计](CHEM-AUDIT.md)

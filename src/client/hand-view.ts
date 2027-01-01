@@ -1,8 +1,8 @@
-import type {Card,GameState,PublicState} from './types.js';
-import {round2} from './chem-data.js';
-export function pretty(formula){
- const subs={'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉'};
- const sups={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+import type {Card,GameState,PublicState} from '../shared/types.ts';
+import {round2} from '../shared/chem-data.ts';
+export function pretty(formula:string){
+ const subs:Record<string,string>={'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉'};
+ const sups:Record<string,string>={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
  const raw=String(formula);
  let base=raw, magnitude='', sign='';
  const caretCharge=raw.match(/\^(\d*)([+-])$/);
@@ -19,7 +19,7 @@ export interface HandGroup{
  entries:{card:Card;index:number}[];
  mol:number;remaining?:number;
 }
-export function handGroups(state:GameState|PublicState,seat:number){
+export function handGroups(state:Pick<GameState,'hands'|'uraniumEffects'>|Pick<PublicState,'hands'|'ownUranium'>,seat:number){
  const cards=state.hands[seat];
  if(!Array.isArray(cards))return [];
  const effects='ownUranium' in state?state.ownUranium:state.uraniumEffects;

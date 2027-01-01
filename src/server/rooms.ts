@@ -1,32 +1,34 @@
-import type {RoomState,Member,ActionPayload,EngineIntent,RoomView,Config} from './types.js';
+import {object,isEnvironment,isActionPayload,messageOf} from '../shared/protocol.ts';
+import {attach,detach,sendEvent,heartbeat} from './sse.ts';
+import type {RoomState} from './types.ts';
+import type {RoomPlayer,ActionPayload,EngineIntent,RoomView,Config} from '../shared/types.ts';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {createGame,dispatchIntent,nextAIIntent,validateInitialDeal} from './engine.js';
-import {round2} from './chem-data.js';
+import {createGame,dispatchIntent,nextAIIntent,validateInitialDeal} from '../shared/engine.ts';
+import {round2} from '../shared/chem-data.ts';
 
-import {accountEnabled,roomProfile} from './accounts.js';
+import {accountEnabled,roomProfile} from './accounts.ts';
 
 const rooms=new Map<string,RoomState>();
 function requireThat(ok:unknown,message:string,status=400):asserts ok{
  if(!ok)throw Object.assign(new Error(message),{status});
 }
-function configOf({playerCount,aiCount,initialHand,ph,atmosphere}:Config){
+function configOf(data:Record<string,unknown>):Config{
+ const {playerCount,aiCount,initialHand}=data;
+ requireThat(typeof playerCount==='number'&&typeof initialHand==='number','玩家和手牌数量无效');
  validateInitialDeal(playerCount,initialHand);
- requireThat(Number.isInteger(aiCount)&&aiCount>=0&&aiCount<playerCount,'AI 数量须为 0 至总人数减 1 的整数');
- checkEnv(ph,atmosphere);
- return {playerCount,aiCount,initialHand,ph,atmosphere};
+ requireThat(typeof aiCount==='number'&&Number.isInteger(aiCount)&&aiCount>=0&&aiCount<playerCount,'AI 数量须为 0 至总人数减 1 的整数');
+ requireThat(isEnvironment(data),'环境无效');
+ return {playerCount,aiCount,initialHand,ph:data.ph,atmosphere:data.atmosphere};
 }
-function checkEnv(ph,atmosphere){
- requireThat(['acid','base'].includes(ph)&&['air','inert'].includes(atmosphere),'环境无效');
-}
-function member({nickname,accountToken}):Member{
+function member({nickname,accountToken}:Record<string,unknown>):RoomPlayer{
  const seat={playerId:randomUUID(),playerToken:randomBytes(32).toString('hex'),ready:false};
  if(accountToken!==undefined)return {...seat,...roomProfile(accountToken)};
  if(nickname==null)nickname='';
  requireThat(typeof nickname==='string','昵称须为文本');
- nickname=nickname.replace(/[\p{Cc}\p{Cf}]/gu,'').trim();
- requireThat(Array.from(nickname).length<=20,'昵称最多 20 字');
- return {...seat,accountId:null,nickname:nickname||'游客',signature:'',avatarUrl:''};
+ const name=nickname.replace(/[\p{Cc}\p{Cf}]/gu,'').trim();
+ requireThat(Array.from(name).length<=20,'昵称最多 20 字');
+ return {...seat,accountId:null,nickname:name||'游客',signature:'',avatarUrl:''};
 }
 export function removeBannedMember(accountId:string){
  for(const r of rooms.values()){
@@ -43,7 +45,7 @@ function summary(r:RoomState):RoomView{
   phase:r.closed?'closed':r.game?.winner!=null?'result':r.game?'game':'lobby',
   members:r.members.map(({nickname,playerId,ready,seat,accountId,signature,avatarUrl})=>({nickname,playerId,ready,seat,accountId,signature,avatarUrl}))};
 }
-function snapshot(r:RoomState,m:Member){
+function snapshot(r:RoomState,m:RoomPlayer){
  const view=summary(r),s=r.game;
  if(!s||r.closed)return view;
  const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
@@ -54,14 +56,6 @@ function snapshot(r:RoomState,m:Member){
   hands:s.hands.map((h,i)=>i===m.seat?h:{count:h.length}),
   pendingUranium:s.pendingUranium?.player===m.seat?{player:m.seat}:null};
  return view;
-}
-function detach(r:RoomState,res:ServerResponse){
- r.clients.delete(res);
- if(!res.destroyed&&!res.writableEnded)res.end();
-}
-function sendEvent(res:ServerResponse,view:RoomView){
- if(res.destroyed||res.writableEnded)return;
- res.write('id: '+view.revision+'\ndata: '+JSON.stringify(view)+'\n\n');
 }
 function publish(r:RoomState,drawCounts:number[]=[]){
  r.drawCounts=drawCounts; // Keep each revision identical on SSE reconnect.
@@ -89,7 +83,7 @@ function apply(r:RoomState,intent:EngineIntent){
  r.steps=previous===r.game.currentPlayer?r.steps+1:0;
  publish(r,drawCounts);
 }
-function action(r:RoomState,m:Member,a:ActionPayload){
+function action(r:RoomState,m:RoomPlayer,a:ActionPayload){
  const s=r.game,player=m.seat;
  requireThat(a.type==='playCard'||!('mol' in a),'只有物种牌可指定投放量');
  requireThat(s&&s.winner===null&&player===(s.pendingDefense?.player??s.currentPlayer),'当前无法行动',409);
@@ -107,7 +101,7 @@ function action(r:RoomState,m:Member,a:ActionPayload){
  }
  if(s.envSwitchAvailable){
   requireThat(a.type==='env','请先选择环境');
-  checkEnv(a.ph,a.atmosphere);
+
   return apply(r,{type:'set-environment',ph:a.ph,atmosphere:a.atmosphere});
  }
  if(a.type==='bomb')return apply(r,{type:a.type,player,sodiumId:a.sodiumId,fluorineId:a.fluorineId});
@@ -123,29 +117,27 @@ function action(r:RoomState,m:Member,a:ActionPayload){
  requireThat(a.type==='playCard'&&Number.isFinite(a.mol)&&round2(a.mol)===a.mol&&a.mol>=.01&&a.mol<=Math.min(card.mol,s.actionPoints),'投放量或动作无效');
  apply(r,{type:'play-card',player,cardId:card.id,mol:a.mol});
 }
-function closeRoom(r){r.closed=true;publish(r)}
+function closeRoom(r:RoomState){r.closed=true;publish(r)}
 setInterval(()=>{
  for(const r of rooms.values()){
   if(!r.clients.size&&Date.now()-r.updated>3600000)closeRoom(r);
-  else for(const res of r.clients.keys()){
-   if(res.destroyed||res.writableEnded)r.clients.delete(res);
-   else res.write(': heartbeat\n\n');
-  }
+  else heartbeat(r);
  }
 },15000).unref();
 
 export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:string){
- const json=(data,status=200)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(data));
+ const json=(data:unknown,status=200)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(data));
  try{
   const post=req.method==='POST';
   requireThat(post||req.method==='GET','请求方法无效',405);
-  let body;
+  let body:Record<string,unknown>={};
   if(post){
    requireThat(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON');
    let raw='';req.setEncoding('utf8');
    for await(const chunk of req){raw+=chunk;requireThat(raw.length<=8192,'请求过长',413)}
-   body=JSON.parse(raw||'{}');
-   requireThat(body&&typeof body==='object'&&!Array.isArray(body),'请求无效');
+   const value:unknown=JSON.parse(raw||'{}');
+   requireThat(object(value),'请求无效');
+   body=value;
   }
   const match=path.match(/^\/api\/rooms(?:\/([A-Z0-9]{6})(?:\/(join|ready|start|leave|events|action))?)?$/i);
   requireThat(match,'未知接口',404);
@@ -172,13 +164,13 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
   requireThat(m&&!r.departed?.has(m.playerId),'身份失效',401);
   requireThat(!m.accountId||accountEnabled(m.accountId),'账号已禁用',403);
   if(!post&&op==='events'){
-   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-   res.once('close',()=>r.clients.delete(res));
-   res.once('error',()=>{r.clients.delete(res);res.destroy()});
-   r.clients.set(res,m);sendEvent(res,snapshot(r,m));return;
+   return attach(r,m,res,snapshot(r,m));
   }
   requireThat(post,'请求方法无效',405);
-  if(op==='action')action(r,m,body);
+  if(op==='action'){
+   requireThat(isActionPayload(body),'动作格式无效');
+   action(r,m,body);
+  }
   else if(op==='leave'){
    if(r.game?.winner!=null){
     // A finished match remains available to the other seats on refresh.
@@ -204,5 +196,5 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
    publish(r);
   }
   json({revision:r.revision});
- }catch(error){json({error:error instanceof SyntaxError?'JSON 格式无效':error.message},error.status||400)}
+ }catch(error){json({error:error instanceof SyntaxError?'JSON 格式无效':messageOf(error)},object(error)&&typeof error.status==='number'?error.status:400)}
 }

@@ -1,1 +1,1 @@
-export * from './dist/transport.js';
+export * from './src/client/transport.ts';

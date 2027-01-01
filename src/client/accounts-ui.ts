@@ -1,4 +1,5 @@
-import type {Account,Profile,RoomProfile} from './types.js';
+import {messageOf,isProfile,isAccount,object} from '../shared/protocol.ts';
+import type {Account,Profile,RoomProfile} from '../shared/types.ts';
 
 const key='redox.account.v1';
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -26,16 +27,22 @@ async function api(path:string,method='GET',body?:object){
    ...(body?{'Content-Type':blob?body.type:'application/json'}:{})},
   body:blob?body:JSON.stringify(body)
  });
- const data=await response.json();
+ const data:unknown=await response.json();
+ if(!object(data))throw Error('账号响应无效');
  if(!response.ok){
   if(response.status===401&&token){
    setAccount(null,'');
    for(const dialog of [profile,admin])if(dialog.open)dialog.close();
    notify('登录已失效，请重新登录');
   }
-  throw Error(data.error||'账号操作失败');
+  throw Error(typeof data.error==='string'?data.error:'账号操作失败');
  }
  return data;
+}
+async function userApi(...args:Parameters<typeof api>){
+ const data=await api(...args);
+ if(!isAccount(data.user))throw Error('账号资料无效');
+ return data.user;
 }
 function setAccount(user:Account|null,next=token){
  account=user;token=next;
@@ -51,8 +58,8 @@ export async function initAccountUI(report:(message:string)=>void){
  notify=report;
  try{
   token=localStorage.getItem(key)||'';
-  if(token)setAccount((await api('auth/me')).user);
- }catch(e){report('恢复账号失败 · '+e.message)}
+  if(token)setAccount(await userApi('auth/me'));
+ }catch(e){report('恢复账号失败 · '+messageOf(e))}
 }
 function face(p:Profile){
  const icon=node('span',p.avatarUrl?'':Array.from(p.nickname)[0]||'客');
@@ -83,10 +90,11 @@ async function showProfile(p:RoomProfile){
  const info=el('public-info');
  info.textContent='读取中…';viewer.showModal();
  try{
-  const current:Profile=p.accountId?await api('users/'+p.accountId+'/profile'):p;
+  const current=p.accountId?await api('users/'+p.accountId+'/profile'):p;
+  if(!isProfile(current))throw Error('个人资料无效');
   if(!viewer.open||viewer.dataset.owner!==(p.accountId||''))return;
   info.replaceChildren(face(current),node('h2',displayName({...p,...current})),node('p',current.signature||'暂无签名'));
- }catch(e){info.textContent='';error(viewer,e.message)}
+ }catch(e){info.textContent='';error(viewer,messageOf(e))}
 }
 document.querySelectorAll<HTMLDialogElement>('.account-dialog').forEach(dialog=>{
  dialog.querySelector<HTMLButtonElement>('.modal-close').onclick=()=>dialog.close();
@@ -112,8 +120,9 @@ el('auth-form').onsubmit=async event=>{
  try{
   if(registering)await api('auth/register','POST',{...credentials,nickname:input('register-nickname').value.trim()||undefined});
   const result=await api('auth/login','POST',credentials);
+  if(!isAccount(result.user)||typeof result.token!=='string')throw Error('登录响应无效');
   setAccount(result.user,result.token);auth.close();
- }catch(e){error(auth,e.message)}
+ }catch(e){error(auth,messageOf(e))}
  finally{submit.disabled=false}
 };
 
@@ -174,7 +183,7 @@ file.onchange=async()=>{
  const version=++revision;
  file.value='';save.disabled=true;
  try{const c=await crop(source);if(revision===version)preview(c)}
- catch(e){if(revision===version){error(profile,e.message);save.disabled=false}}
+ catch(e){if(revision===version){error(profile,messageOf(e));save.disabled=false}}
 };
 signature.oninput=()=>{el('char-count').textContent=count(signature.value)+' / 100'};
 el('profile-btn').onclick=()=>{
@@ -194,20 +203,21 @@ el('profile-form').onsubmit=async event=>{
   if(pending){
    const blob=await new Promise<Blob>(resolve=>pending.toBlob(resolve,'image/png'));
    if(!blob)throw Error('头像编码失败');
-   setAccount((await api('auth/avatar','POST',blob)).user);pending=null;avatarSaved=true;
+   setAccount(await userApi('auth/avatar','POST',blob));pending=null;avatarSaved=true;
   }
-  setAccount((await api('auth/profile','PATCH',{nickname,signature:text})).user);
+  setAccount(await userApi('auth/profile','PATCH',{nickname,signature:text}));
   profile.close();notify('资料已保存');
- }catch(e){error(profile,(avatarSaved?'头像已保存，文字资料保存失败 · ':'')+e.message)}
+ }catch(e){error(profile,(avatarSaved?'头像已保存，文字资料保存失败 · ':'')+messageOf(e))}
  finally{save.disabled=logout.disabled=false}
 };
 logout.onclick=async()=>{
  try{await api('auth/logout','POST');setAccount(null,'');profile.close();notify('已退出登录')}
- catch(e){error(profile,e.message)}
+ catch(e){error(profile,messageOf(e))}
 };
 
 async function listUsers(){
- const {users}:{users:Account[]}=await api('admin/users');
+ const {users}=await api('admin/users');
+ if(!Array.isArray(users)||!users.every(isAccount))throw Error('用户列表无效');
  el('admin-users').replaceChildren(...users.map(u=>{
   const row=document.createElement('div');
   const select=document.createElement('select');
@@ -220,13 +230,13 @@ async function listUsers(){
    if(!confirm('确认'+message+' @'+u.username+'？')){select.value=u.role;return}
    error(admin);reset.disabled=select.disabled=true;
    try{
-    const {user}=await api('admin/users/'+u.id,'PATCH',patch);
+    const user=await userApi('admin/users/'+u.id,'PATCH',patch);
     if(u.id===account.id){
      setAccount(user.role==='banned'?null:user,user.role==='banned'?'':token);
      if(user.role!=='admin'){admin.close();return}
     }
     await listUsers();
-   }catch(e){error(admin,e.message);select.value=u.role}
+   }catch(e){error(admin,messageOf(e));select.value=u.role}
    finally{reset.disabled=select.disabled=false}
   }
   select.onchange=()=>change({role:select.value},'修改角色为'+select.selectedOptions[0].text);
@@ -237,5 +247,5 @@ async function listUsers(){
 }
 el('admin-btn').onclick=async()=>{
  error(admin);el('admin-users').textContent='';admin.showModal();
- try{await listUsers()}catch(e){error(admin,e.message)}
+ try{await listUsers()}catch(e){error(admin,messageOf(e))}
 };

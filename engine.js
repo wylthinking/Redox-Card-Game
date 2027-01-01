@@ -1,1 +1,1 @@
-export * from './dist/engine.js';
+export * from './src/shared/engine.ts';

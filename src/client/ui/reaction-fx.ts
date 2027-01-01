@@ -1,8 +1,8 @@
-import type {Layout} from './card-fx.js';
-import type {LogRecord} from './types.js';
-import {pretty} from './hand-view.js';
-import {SPECIES_DB} from './chem-data.js';
-import {center,compact,shift,animate,effect,fly,pulse,type Point} from './motion.js';
+import type {Layout} from './card-fx.ts';
+import type {RecordEvent} from '../../shared/types.ts';
+import {pretty} from '../hand-view.ts';
+import {SPECIES_DB} from '../../shared/chem-data.ts';
+import {center,compact,shift,animate,effect,fly,pulse,type Point} from './motion.ts';
 
 const byId=(id:string)=>document.getElementById(id);
 const pool=()=>center(byId('solution-cards').getBoundingClientRect());
@@ -38,7 +38,7 @@ function scatter(old:Layout,kind:string){
   fly(effect('shard '+(blast?'blast':'evaporate'),p,pretty(f)),[{transform:'scale(1)',opacity:.95},{transform:target,opacity:0}],blast?780:540,i++*9,'ease-in');
  }
 }
-function reaction(record:LogRecord,old:Layout,next:Layout,start:Point,delay:number){
+function reaction(record:RecordEvent,old:Layout,next:Layout,start:Point,delay:number){
  const {oxHalf,redHalf,consumed,produced,playedCard,passive}=record;
  const first=playedCard&&consumed[playedCard]?playedCard:redHalf.from;
  const second=first===redHalf.from?oxHalf.from:redHalf.from;
@@ -70,7 +70,7 @@ function reaction(record:LogRecord,old:Layout,next:Layout,start:Point,delay:numb
   pulse(next.zones.get(f),t+590);
  }
 }
-export function reactionEffects(records:LogRecord[],old:Layout,next:Layout,origin?:DOMRect){
+export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,origin?:DOMRect){
  const play=records.find(r=>r.type==='play'),utility=records.find(r=>r.type==='utility'&&r.playedCard&&(!r.bomb||r.bomb.kind==='clear'))?.playedCard;
  const start=origin?center(origin):pool();
  const chain=records.filter(r=>r.oxHalf&&r.redHalf);

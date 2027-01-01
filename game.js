@@ -1,2 +1,2 @@
-// Compatibility entry for servers that serve the project root directly.
-import './dist/game.js';
+// Compatibility entry for Vite.
+import './src/client/main.ts';

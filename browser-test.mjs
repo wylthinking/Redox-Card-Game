@@ -1,4 +1,4 @@
-// Optional integration test. Uses the installed Chromium browser, no npm packages.
+import {createServer as createVite} from 'vite';
 import {testMotion,testCardPanel} from './motion-test.mjs';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -62,7 +62,31 @@ async function browser(origin,test){
   await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:250});
  }
 }
-await withServer(async (origin,context)=>browser(origin,async({js,click,type,send,wait})=>{
+// Check the compiled app first. Exercise fixtures against the exact Vite modules
+// loaded by the UI so the production bundle needs no test hooks.
+async function withFrontend(test){
+ return withServer(async(api,context)=>{
+  await browser(api,async({js,click,type,wait})=>{
+   await click('#single-player-btn');
+   await type('#hand-count','25');
+   await click('#start-game');
+   await wait("document.querySelector('#env-modal').offsetWidth");
+   await click('#confirm-env');
+   await click('#hand .card:not(.utility-card)');
+   await type('#mol-input','0.37');
+   await click('#play-card');
+   assert(await js("document.body.dataset.view==='game'&&!document.querySelector('#modal').offsetWidth"));
+   console.log('Production Vite assets, single-player and 0.37 mol split passed');
+  });
+  const vite=await createVite({logLevel:'error',server:{host:'127.0.0.1',port:await testPort(),strictPort:true,
+   proxy:{'/api':{target:api,timeout:0,proxyTimeout:0}}}});
+  try{
+   await vite.listen();
+   return await test(new URL(vite.resolvedUrls.local[0]).origin,context);
+  }finally{await vite.close()}
+ });
+}
+await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,send,wait})=>{
  const visible=id=>js("!!document.querySelector('"+id+"').offsetWidth");
  assert(!await visible('.app-shell'));
  for(const [button,screen,cancel] of [
@@ -170,7 +194,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   await guest.click('#ready');
  await click('#ready');await wait("!document.querySelector('#room-start').disabled");
  await js(`(async()=>{
-  const {onlineTransport:t}=await import('./transport.js'),update=t.onUpdate,dispatch=t.dispatch;
+  const {onlineTransport:t}=await import('/src/client/transport.ts'),update=t.onUpdate,dispatch=t.dispatch;
   t.onUpdate=function(v,...args){window.snapshot=v.state;return update.call(this,v,...args)};
   t.dispatch=function(a){window.submitted=a;return dispatch.call(this,a)};
  })()`);
@@ -373,8 +397,8 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  // Stage the pre-burst board only. The unchanged engine handles the environment conversion.
  await click('#single-player-btn');await type('#player-count','2');await type('#ai-count','0');await click('#start-game');
  await js(`(async()=>{
-  const {localTransport}=await import('./transport.js');
-  const {makeCard}=await import('./engine.js');
+  const {localTransport}=await import('/src/client/transport.ts');
+  const {makeCard}=await import('/src/shared/engine.ts');
   const dispatch=localTransport.dispatch;
   localTransport.dispatch=function(s,intent){
    localTransport.dispatch=dispatch;
@@ -396,9 +420,9 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  // Stage only the input cards. Exercise the real selection, UI dispatch and advance paths.
  const runUtilities=await js(`(async()=>{
   const q=s=>document.querySelector(s),click=s=>q(s).click();
-  const {localTransport:t}=await import('./transport.js');
-  const {makeCard}=await import('./engine.js');
-  const {UTILITY_CARDS}=await import('./chem-data.js');
+  const {localTransport:t}=await import('/src/client/transport.ts');
+  const {makeCard}=await import('/src/shared/engine.ts');
+  const {UTILITY_CARDS}=await import('/src/shared/chem-data.ts');
   const out=[];
   for(const kind of UTILITY_CARDS){
    click('#settings-btn');q('#ai-count').value=0;click('#start-game');
@@ -442,15 +466,15 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  await click('#end-turn');await js("document.querySelector('#turn-ph').value='base'");
  await click('#confirm-env');
  assert(await js("document.getElementById('half-count').innerText.includes('极碱')"));
- assert.equal(await js("document.querySelectorAll('#half-list article').length"),await js("(async()=> (await import('./chem-data.js')).HALF_REACTIONS.filter(h=>h.environment==='base').length)()"));
+ assert.equal(await js("document.querySelectorAll('#half-list article').length"),await js("(async()=> (await import('/src/shared/half-reactions.ts')).HALF_REACTIONS.filter(h=>h.environment==='base').length)()"));
  await type('#red-filter','Fe(OH)2');
  assert(await js("document.getElementById('half-list').innerText.includes('Fe(OH)3')"));
  await click('#record-btn');assert(await js("document.querySelector('#export-records').disabled"));
  await click('#record-panel [data-dismiss]');await click('#learn-panel [data-dismiss]');
  await click('#settings-btn');await type('#ai-count','0');await click('#start-game');
  await js(`(async()=>{
-  const {localTransport:t}=await import('./transport.js');
-  const {makeCard}=await import('./engine.js'),dispatch=t.dispatch;
+  const {localTransport:t}=await import('/src/client/transport.ts');
+  const {makeCard}=await import('/src/shared/engine.ts'),dispatch=t.dispatch;
   t.dispatch=function(s,a){
    t.dispatch=dispatch;s.hands[0]=[makeCard('MnO4-',.37,'Mn_mO_n')];
    s.solution=[makeCard('Fe2+',1.85)];return dispatch.call(this,s,a);
@@ -459,7 +483,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  await click('#env-actions');
  assert.equal(await js("document.querySelectorAll('#actions article:first-child button:not(:disabled)').length"),4);
  await click('#info-tab');
- const halfCount=ph=>js("(async()=> (await import('./chem-data.js')).HALF_REACTIONS.filter(h=>h.environment==='"+ph+"').length)()");
+ const halfCount=ph=>js("(async()=> (await import('/src/shared/half-reactions.ts')).HALF_REACTIONS.filter(h=>h.environment==='"+ph+"').length)()");
  assert.equal(await js("document.querySelectorAll('#half-list article').length"),await halfCount('acid'));
  await type('#ox-filter','MnO4-');
  assert(await js("document.querySelector('#half-list').innerText.includes('1.51 V')"));

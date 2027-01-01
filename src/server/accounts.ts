@@ -1,14 +1,14 @@
+import {isAccount,isRole,object} from '../shared/protocol.ts';
 import {createHash,createHmac,randomBytes,randomUUID,scrypt,timingSafeEqual} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {IncomingMessage,ServerResponse} from 'node:http';
-import type {Account,Profile,RoomProfile} from './types.js';
-import {decodeAvatar} from './avatar.js';
+import type {Account,Profile,RoomProfile} from '../shared/types.ts';
+import {decodeAvatar} from './avatar.ts';
 
-type User=Account&{passwordHash:string};
-type Session={digest:string;accountId:string;expiresAt:number};
-const dir=resolve(process.env.REDOX_DATA_DIR||fileURLToPath(new URL('../data/',import.meta.url)));
+import type {User,Session} from './types.ts';
+const dir=resolve(process.env.REDOX_DATA_DIR||fileURLToPath(new URL('../../data/',import.meta.url)));
 const usersFile=join(dir,'users.json'),sessionFile=join(dir,'sessions.json');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const avatarFile=(user:User)=>join(dir,'avatars',user.id+'.png');
@@ -21,7 +21,8 @@ const keyedDigest=(hash:string)=>'v1:'+createHmac('sha256',authSecret).update(ha
 const digest=(token:string)=>keyedDigest(createHash('sha256').update(token).digest('hex'));
 let users:User[]=[],sessions:Session[]=[];
 class ApiError extends Error{
- constructor(message:string,public status=400){super(message)}
+ readonly status:number;
+ constructor(message:string,status=400){super(message);this.status=status}
 }
 function ensure(ok:unknown,message:string,status=400):asserts ok{
  if(!ok)throw new ApiError(message,status);
@@ -58,13 +59,13 @@ function usernameOf(raw:unknown){
  ensure(/^[\p{L}\p{N}_.-]{3,32}$/u.test(name),'用户名限 3–32 个字母、汉字、数字、点、下划线或短横线');
  return name.toLowerCase();
 }
-function derive(password:string,salt:string){
+function derive(password:unknown,salt:string){
  ensure(typeof password==='string'&&password.length>=8&&password.length<=128,'密码须为 8–128 个字符');
  return new Promise<Buffer>((resolve,reject)=>{
   scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(error,key)=>error?reject(error):resolve(key));
  });
 }
-async function makeUser(username:string,password:string,nickname:string,role:Account['role']):Promise<User>{
+async function makeUser(username:string,password:unknown,nickname:string,role:Account['role']):Promise<User>{
  const salt=randomBytes(16).toString('hex');
  const hash=await derive(password,salt);
  return {id:randomUUID(),username,passwordHash:'scrypt:'+salt+':'+hash.toString('hex'),
@@ -72,13 +73,13 @@ async function makeUser(username:string,password:string,nickname:string,role:Acc
 }
 function createOnce(file:string,contents:string){
  try{writeFileSync(file,contents,{flag:'wx',mode:0o600})}
- catch(e){if(e.code!=='EEXIST')throw e}
+ catch(e){if(!object(e)||e.code!=='EEXIST')throw e}
 }
 export function prepareLocalData(){
  mkdirSync(join(dir,'avatars'),{recursive:true,mode:0o700});
  if(!existsSync(secretFile))createOnce(secretFile,JSON.stringify({AUTH_SECRET:randomBytes(32).toString('hex')}));
  let secret:unknown;
- try{secret=JSON.parse(readFileSync(secretFile,'utf8')).AUTH_SECRET}catch{}
+ try{const data:unknown=JSON.parse(readFileSync(secretFile,'utf8'));if(object(data))secret=data.AUTH_SECRET}catch{}
  if(typeof secret!=='string'||!/^[0-9a-f]{64}$/.test(secret))
   throw Error('本地 secret.json 无效，请从备份恢复。未覆盖原文件。');
  authSecret=Buffer.from(secret,'hex');
@@ -87,10 +88,17 @@ export function prepareLocalData(){
 }
 export async function initAccounts(){
  prepareLocalData();
- users=JSON.parse(readFileSync(usersFile,'utf8'));
- sessions=JSON.parse(readFileSync(sessionFile,'utf8'));
- if(!Array.isArray(users)||!Array.isArray(sessions)||users.some(u=>!uuid.test(u.id)))
-  throw Error('账号文件格式无效');
+ const accounts:unknown=JSON.parse(readFileSync(usersFile,'utf8'));
+ const saved:unknown=JSON.parse(readFileSync(sessionFile,'utf8'));
+ if(!Array.isArray(accounts)||!accounts.every((u:unknown):u is User=>
+   object(u)&&isAccount(u)&&uuid.test(u.id)&&typeof u.passwordHash==='string'&&/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(u.passwordHash)))
+  throw Error('账号文件格式无效，未覆盖原文件');
+ if(!Array.isArray(saved)||!saved.every((s:unknown):s is Session=>
+   object(s)&&typeof s.accountId==='string'&&uuid.test(s.accountId)&&typeof s.digest==='string'&&
+   /^(?:v1:)?[a-f0-9]{64}$/.test(s.digest)&&Number.isSafeInteger(s.expiresAt)))
+  throw Error('会话文件格式无效，未覆盖原文件');
+ users=accounts;
+ sessions=saved;
  if(!users.length){
   const username=usernameOf(process.env.ADMIN_USERNAME||'admin-'+randomBytes(5).toString('hex'));
   const password=process.env.ADMIN_PASSWORD||randomBytes(20).toString('base64url');
@@ -137,8 +145,8 @@ async function readBody(req:IncomingMessage,max:number){
 }
 async function readJson(req:IncomingMessage){
  ensure(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON 请求体',415);
- const body=JSON.parse((await readBody(req,8192)).toString('utf8'));
- ensure(body&&typeof body==='object'&&!Array.isArray(body),'请求格式有误');
+ const body:unknown=JSON.parse((await readBody(req,8192)).toString('utf8'));
+ ensure(object(body),'请求格式有误');
  return body;
 }
 export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:string,onBan:(id:string)=>void){
@@ -211,7 +219,7 @@ export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:st
    const target=findUser(adminTarget[1]);
    ensure(Object.keys(body).every(k=>k==='role'||k==='resetProfile'),'管理接口只接受角色和资料重置');
    const role='role' in body?body.role:target.role;
-   ensure(['admin','user','banned'].includes(role)&&('role' in body||body.resetProfile===true),'请选择角色或重置资料');
+   ensure(isRole(role)&&('role' in body||body.resetProfile===true),'请选择角色或重置资料');
    ensure(role==='admin'||target.role!=='admin'||users.some(u=>u.id!==target.id&&u.role==='admin'),'必须保留至少一位管理员',409);
    const reset=body.resetProfile===true;
    const updated=update(target,{role,...(reset?{nickname:'玩家',signature:'',avatarUrl:''}:{})});

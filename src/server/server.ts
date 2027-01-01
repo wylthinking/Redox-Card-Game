@@ -1,21 +1,28 @@
-import {accountsApi,initAccounts} from './accounts.js';
-import {roomsApi,removeBannedMember} from './rooms.js';
+import {messageOf,object} from '../shared/protocol.ts';
+import {existsSync} from 'node:fs';
+import {accountsApi,initAccounts} from './accounts.ts';
+import {roomsApi,removeBannedMember} from './rooms.ts';
 import http from 'node:http';
 import {randomInt} from 'node:crypto';
 import {readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
-// The compiled server and browser modules are siblings in dist/.
-// Public URLs stay at the site root. Never expose the server modules.
-const scripts = ['/game.js','/account-ui.js','/panels.js','/records.js','/number-wheel.js','/hand-view.js','/motion.js','/solution-motion.js','/bomb.js','/card-study.js','/card-fx.js','/reaction-fx.js','/engine.js','/chem-data.js','/transport.js'];
-const assets = new Map<string, URL>([
-  ['/',new URL('../index.html',import.meta.url)],
-  ['/index.html',new URL('../index.html',import.meta.url)],
-  ['/style.css',new URL('../style.css',import.meta.url)],
-]);
-for(const url of scripts)assets.set(url,new URL('.'+url,import.meta.url));
+const publicRoot=new URL('../../dist/client/',import.meta.url);
+if(!existsSync(new URL('index.html',publicRoot))){
+  const {build}=await import('vite');
+  await build({root:fileURLToPath(new URL('../../',import.meta.url))});
+}
+const root=await realpath(publicRoot);
+// Capture the matching HTML and hashed assets together, even across a future rebuild.
+const assets=new Map<string,Buffer>();
+const index=await readAsset(new URL('index.html',publicRoot));
+assets.set('/',index);
+assets.set('/index.html',index);
+for(const [,route] of index.toString('utf8').matchAll(/(?:src|href)="(\/assets\/[\w.-]+\.(?:js|css))"/g)){
+  assets.set(route,await readAsset(new URL('.'+route,publicRoot)));
+}
+if(![...assets.keys()].some(path=>path.endsWith('.js')))throw Error('缺少前端入口，请运行 npm run build');
 
 async function readAsset(url:URL) {
   const file = await realpath(url);
@@ -30,7 +37,7 @@ async function readAsset(url:URL) {
 
 async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
   if (req.method==='GET' && req.url.split('?')[0]==='/api/health'){
-    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({ok:true}));
+    res.writeHead(200,{'X-Redox-API':'1','Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({ok:true}));
     return;
   }
   if(req.url.startsWith('/api/')){
@@ -43,7 +50,7 @@ async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
     return;
   }
 
-  let pathname;
+  let pathname:string;
   try {
     pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   } catch {
@@ -51,33 +58,22 @@ async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
     return;
   }
 
-  const requested=assets.get(pathname);
-  if(!requested){
+  const body=assets.get(pathname);
+  if(!body){
     res.writeHead(404).end('Not found');
     return;
   }
 
-  try {
-    const body = await readAsset(requested);
-    const mime=scripts.includes(pathname)?'text/javascript':pathname==='/style.css'?'text/css':'text/html';
-    res.setHeader('Content-Type',mime+'; charset=utf-8');
-    res.setHeader('Content-Length',body.length);
-    res.setHeader('Cache-Control','no-store');
-    res.end(req.method==='HEAD'?undefined:body);
-  } catch(error) {
-    console.error('静态资源读取失败',pathname,error.message);
-    res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'}).end('静态资源不可用，请重新运行 npm start');
-  }
+  const mime=pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'text/html';
+  res.writeHead(200,{'Content-Type':mime+'; charset=utf-8','Content-Length':body.length,'Cache-Control':'no-store'});
+  res.end(req.method==='HEAD'?undefined:body);
+}
+function hasCode(error:unknown,...codes:string[]){
+  return object(error)&&typeof error.code==='string'&&codes.includes(error.code);
 }
 function listen(host:string,port:number):Promise<http.Server> {
   return new Promise((resolve,reject)=>{
-    const server=http.createServer((req,res)=>{
-      const url=req.url.split('?')[0];
-      if(scripts.includes(url))res.once('finish',()=>{
-        console.log(req.method,url,res.statusCode,res.getHeader('Content-Type'));
-      });
-      return handleRequest(req,res);
-    });
+    const server=http.createServer(handleRequest);
     server.once('error',reject);
     server.listen(port,host,()=>{
       server.off('error',reject);
@@ -86,15 +82,6 @@ function listen(host:string,port:number):Promise<http.Server> {
   });
 }
 async function start() {
-  // Fail before publishing an address if a browser import is missing from the allowlist.
-  for(const [route,asset] of assets){
-    const body=await readAsset(asset);
-    if(!scripts.includes(route))continue;
-    for(const [,name] of body.toString('utf8').matchAll(/(?:from\s*|import\s*)['"](\.[^'"]+)['"]/g)){
-      const path=new URL(name,'http://localhost'+route).pathname;
-      if(!scripts.includes(path))throw Error(route+' 引用了未托管的前端模块 '+name);
-    }
-  }
   const override=process.env.PORT?.trim();
   const requestedHost=process.env.HOST?.trim();
   const host=requestedHost==='localhost'?undefined:requestedHost;
@@ -114,22 +101,22 @@ async function start() {
       if(!host){
         try{await listen('::1',actual)}
         catch(error){
-          if(!['EAFNOSUPPORT','EADDRNOTAVAIL'].includes(error.code))throw error;
+          if(!hasCode(error,'EAFNOSUPPORT','EADDRNOTAVAIL'))throw error;
         }
       }
       console.log('REDOX Lab: http://localhost:'+actual);
       console.log('Health: http://localhost:'+actual+'/api/health');
-      console.log('Browser modules: '+scripts.join(', ')+' → dist/');
+      if(actual>3002)console.log('Vite 开发代理请指定 REDOX_API_PORT='+actual);
       return;
     }catch(error){
       if(primary)await new Promise(resolve=>primary.close(resolve));
-      if(fixed||!['EADDRINUSE','EACCES'].includes(error.code))throw error;
+      if(fixed||!hasCode(error,'EADDRINUSE','EACCES'))throw error;
       console.warn('端口 '+port+' 已被占用或不可用，尝试下一个端口。');
     }
   }
   throw Error('未找到可用端口，请设置 PORT。');
 }
-start().catch(error=>{
-  console.error('REDOX Lab 启动失败：'+error.message);
+start().catch((error:unknown)=>{
+  console.error('REDOX Lab 启动失败：'+messageOf(error));
   process.exitCode=1;
 });

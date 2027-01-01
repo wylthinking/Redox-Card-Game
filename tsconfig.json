@@ -1,22 +1,30 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "lib": [
       "ES2022",
       "DOM",
       "DOM.Iterable",
       "DOM.AsyncIterable"
     ],
-    "rootDir": "src",
-    "outDir": "dist",
-    "strict": false,
-    "noEmitOnError": true,
+    "types": [
+      "node",
+      "vite/client"
+    ],
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "strict": true,
+    "strictNullChecks": false,
+    "strictPropertyInitialization": false
   },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "vite.config.ts"
   ]
 }

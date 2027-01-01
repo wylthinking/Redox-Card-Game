@@ -8,7 +8,7 @@ if errorlevel 1 (
   exit /b 1
 )
 if not defined PORT set "PORT=3000"
-echo Starting REDOX Lab. Open the localhost URL printed below.
+echo Building the Vite client and starting REDOX Lab. Open the localhost URL printed below.
 node server.js
 set "status=%errorlevel%"
 popd

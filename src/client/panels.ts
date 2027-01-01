@@ -1,7 +1,8 @@
-import {HALF_REACTIONS,directedHalf} from './chem-data.js';
-import {availableActions,type TableView,type TableAction} from './engine.js';
-import type {LogRecord} from './types.js';
-import {actorName,amounts,environmentName,exportCSV,halfText} from './records.js';
+import {exportCSV} from './records.ts';
+import {HALF_REACTIONS,directedHalf} from '../shared/half-reactions.ts';
+import {availableActions,type TableView,type TableAction} from '../shared/engine.ts';
+import type {RecordEvent} from '../shared/types.ts';
+import {actorName,amounts,environmentName,halfText} from '../shared/records.ts';
 
 const el=(id:string)=>document.getElementById(id);
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){
@@ -63,11 +64,11 @@ export function draggable(panel:HTMLElement){
    if(hand.top<desired)window.scrollBy(0,hand.top-desired);
   }
   panel.hidden=false;panel.classList.remove('folded');fold.textContent='−';
-  try{const pos=JSON.parse(localStorage.getItem(key));if(pos?.length===2&&pos.every(Number.isFinite))place(pos[0],pos[1])}catch{}
+  try{const pos:unknown=JSON.parse(localStorage.getItem(key));if(Array.isArray(pos)&&pos.length===2&&pos.every(Number.isFinite))place(pos[0],pos[1])}catch{}
   document.querySelectorAll('.lab-window').forEach(p=>p.classList.toggle('front',p===panel));fit();
  };
 }
-export function detailRow(r:LogRecord,name:(i:number)=>string){
+export function detailRow(r:RecordEvent,name:(i:number)=>string){
  const box=node('article');
  box.append(node('small','第 '+r.turn+' 回合 · '+r.time+' · '+environmentName(r.env)),
   node('strong',[actorName(r,name),r.playedCard,r.playedMol!=null?r.playedMol.toFixed(2)+' mol':''].filter(Boolean).join(' · ')));

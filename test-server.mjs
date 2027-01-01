@@ -25,7 +25,7 @@ export async function withServer(test,{directory,adminPassword=randomBytes(16).t
  if(!isolated&&process.env.REDOX_TEST_ORIGIN)return test(process.env.REDOX_TEST_ORIGIN);
  const port=await testPort();
  const dataDir=directory||await mkdtemp(join(tmpdir(),'redox-data-'));
- const child=spawn(process.execPath,['server.js'],{
+ const child=spawn(process.execPath,['--import','tsx','src/server/server.ts'],{
   env:{...process.env,REDOX_DATA_DIR:dataDir,ADMIN_USERNAME:'test_admin',ADMIN_PASSWORD:adminPassword,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
  try{
   await new Promise((resolve,reject)=>{

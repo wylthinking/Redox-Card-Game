@@ -2,3 +2,7 @@ node_modules/
 dist/
 data/
 .env*
+users.json
+sessions.json
+secret.json
+avatars/

@@ -44,7 +44,7 @@ try{
  const bootstrap=join(directory,'bootstrap');
  process.env.REDOX_DATA_DIR=bootstrap;
  delete process.env.ADMIN_USERNAME;delete process.env.ADMIN_PASSWORD;
- const {initAccounts}=await import('./dist/accounts.js');
+ const {initAccounts}=await import('./src/server/accounts.ts');
  let messages=0,firstSecret;
  const log=console.log;
  try{

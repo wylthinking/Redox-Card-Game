@@ -1,7 +1,7 @@
-import {HALF_REACTIONS,REDOX_REACTIONS,directedHalf} from './chem-data.js';
-import {stableForm,type TableView} from './engine.js';
-import {halfText} from './records.js';
-import type {Card,Environment} from './types.js';
+import {HALF_REACTIONS,REDOX_REACTIONS,directedHalf} from '../../shared/half-reactions.ts';
+import {stableForm,type TableView} from '../../shared/engine.ts';
+import {halfText} from '../../shared/records.ts';
+import type {Card,Environment} from '../../shared/types.ts';
 
 export function studyFor(card:Card,env:Environment){
  const formula=card.species.formula;

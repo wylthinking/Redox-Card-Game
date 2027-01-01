@@ -1,18 +1,19 @@
-import {bombPair,BOMB_COST} from './bomb.js';
-import {renderStudy} from './card-study.js';
-import {initMotion,skip} from './motion.js';
-import {beforePaint,resetTableFx} from './card-fx.js';
-import {layoutPool,resetPool} from './solution-motion.js';
-import {pretty,handGroups,cardMarkup,zoneMarkup} from './hand-view.js';
-import {numberWheel,molWheels} from './number-wheel.js';
-import {initPanels,detailRow,draggable} from './panels.js';
-import {availableActions,type TableAction} from './engine.js';
-import {account,badge,displayName,initAccountUI,roomCredentials} from './account-ui.js';
-import type {RoomProfile} from './types.js';
-import type {Config,Environment,GameState,RoomView,PublicState,Card,ClientIntent,EngineIntent} from './types.js';
-import {createGame,nextAIIntent,solutionMol,projectedSolutionMol,maxInitialHand,maxSafeMol,DECK_LIMIT} from './engine.js';
-import {round2} from './chem-data.js';
-import {localTransport,onlineTransport as online} from './transport.js';
+import {messageOf} from '../../shared/protocol.ts';
+import {bombPair,BOMB_COST} from '../../shared/bomb.ts';
+import {renderStudy} from './card-study.ts';
+import {initMotion,skip} from './motion.ts';
+import {beforePaint,resetTableFx} from './card-fx.ts';
+import {layoutPool,resetPool} from '../solution-motion.ts';
+import {pretty,handGroups,cardMarkup,zoneMarkup} from '../hand-view.ts';
+import {numberWheel,molWheels} from '../number-wheel.ts';
+import {initPanels,detailRow,draggable} from '../panels.ts';
+import {availableActions,type TableAction} from '../../shared/engine.ts';
+import {account,badge,displayName,initAccountUI,roomCredentials} from '../accounts-ui.ts';
+import type {RoomProfile} from '../../shared/types.ts';
+import type {Config,Environment,GameState,RoomView,PublicState,Card,ClientIntent,EngineIntent} from '../../shared/types.ts';
+import {createGame,nextAIIntent,solutionMol,projectedSolutionMol,maxInitialHand,maxSafeMol,DECK_LIMIT} from '../../shared/engine.ts';
+import {round2} from '../../shared/chem-data.ts';
+import {localTransport,onlineTransport as online} from '../transport.ts';
 function $(s:'#mol-input'|'#join-code'|'#join-name'|'#host-name'):HTMLInputElement;
 function $(s:'#turn-ph'|'#turn-atmosphere'|'#initial-ph'|'#initial-atmosphere'):HTMLSelectElement;
 function $(s:'#start-game'|'#join-submit'|'#play-card'|'#settings-btn'|'#end-turn'|'#room-start'):HTMLButtonElement;
@@ -31,8 +32,8 @@ function handOf(player:number):Card[]{
  return hand;
 }
 
-let state:ViewState=null,selectedId:string=null,aiTimer=null,envReady=false,setupOrigin='start',steps=0;
-let noticeTimer, resultState:ViewState=null, seenBursts=0;
+let state:ViewState=null,selectedId:string=null,aiTimer:ReturnType<typeof setTimeout>=null,envReady=false,setupOrigin='start',steps=0;
+let noticeTimer:ReturnType<typeof setTimeout>, resultState:ViewState=null, seenBursts=0;
 function clearResult(){
  resetTableFx();resetPool();
  resultState=null;seenBursts=0;panels.reset();hide('defense-modal');closeModal();
@@ -41,7 +42,7 @@ function clearResult(){
  $('#end-turn').hidden=$('#settings-btn').hidden=false;
  hide('winner-screen');hide('last-turn-screen');
 }
-function notify(message){
+function notify(message:string){
  clearTimeout(noticeTimer);
  $('#notice').textContent=message;$('#notice').hidden=!message;
  if(message)noticeTimer=setTimeout(()=>notify(''),4000);
@@ -52,12 +53,12 @@ function dispatchLocal(intent:EngineIntent){
  state=dispatched.state;
  return dispatched.result;
 }
-function hide(id,hidden=true){$('#'+id).classList.toggle('hidden',hidden)}
-function errorNotice(error){notify(error.message)}
+function hide(id:string,hidden=true){$('#'+id).classList.toggle('hidden',hidden)}
+function errorNotice(error:unknown){notify(messageOf(error))}
 
 const setupFields=['#player-count','#ai-count','#hand-count'].map(s=>document.querySelector<HTMLInputElement>(s));
 const refreshSetup=setupFields.map((f,i)=>numberWheel(f,()=>[4,Number(setupFields[0].value||4)-1,5][i]));
-function setupError(field){
+function setupError(field:HTMLInputElement){
  if(field.value===''&&!field.validity.badInput)return '';
  const n=field.valueAsNumber;
  return Number.isInteger(n)&&n>=+field.min&&n<=+field.max?'':field.closest('label').firstChild.textContent.trim()+'请输入 '+field.min+'–'+field.max+' 的整数';
@@ -102,7 +103,7 @@ function startGame(){
  const config={playerCount,aiCount,initialHand,...readEnvironment('initial')};
  if(roomMode)return enterRoom(config);
  try{state=createGame(playerCount,initialHand,config)}
- catch(error){$('#setup-error').textContent=error.message;return}
+ catch(error){$('#setup-error').textContent=messageOf(error);return}
  clearResult();
  document.body.dataset.view='game';$('#landing-screen').classList.add('hidden');$('#setup-screen').classList.add('hidden');envReady=false;render();beginTurn()
 }
@@ -177,7 +178,7 @@ function runAI(){
  if(!state||!("deck" in state)||online.identity||state.winner!==null||!state.players[actingSeat()].isAI)return;
  const turn=state.turn;
  try{dispatchLocal(nextAIIntent(state,steps++))}
- catch(error){notify(error.message);dispatchLocal({type:'end-turn'})}
+ catch(error){notify(messageOf(error));dispatchLocal({type:'end-turn'})}
  render();
  if(needsResult())scheduleWinner();
  else if(state.turn!==turn)beginTurn();
@@ -191,7 +192,7 @@ async function enterRoom(config?:Config){
  button.disabled=true;
  try{
   await online.enter(code,{...config,...roomCredentials($(creating?'#host-name':'#join-name').value)});
- }catch(error){target.textContent=error.message}
+ }catch(error){target.textContent=messageOf(error)}
  finally{button.disabled=false}
 }
 async function leaveRoom(){
@@ -254,7 +255,7 @@ function render(restore=false){
  $('#reaction-state').textContent=state.winner!==null?'实验完成':state.envSwitchAvailable?'等待环境选择':'出牌阶段';
  $('#solution-cards').className='species-grid'+(state.solution.length?'':' empty-state');
  $('#solution-cards').innerHTML=state.solution.length?state.solution.map(zoneMarkup).join(''):'将物种投入反应池，观察电子转移';
- for(const [zone,selector] of [['gases','#gas-cards'],['solids','#solid-cards']]){$(`#${zone==='gases'?'gas-total':'solid-total'}`).textContent=state[zone].reduce((a,c)=>a+c.mol,0).toFixed(2)+' mol';
+ for(const [zone,selector] of [['gases','#gas-cards'],['solids','#solid-cards']] as const){$(`#${zone==='gases'?'gas-total':'solid-total'}`).textContent=state[zone].reduce((a,c)=>a+c.mol,0).toFixed(2)+' mol';
  $(selector).innerHTML=state[zone].length?state[zone].map(zoneMarkup).join(''):(zone==='gases'?'尚无气体':'尚无沉淀')}
  renderSeats();
  renderHand();
@@ -536,8 +537,10 @@ $('#restart').onclick=async()=>{
  }
  showMainMenu();
 };
+export async function initializeTable(){
 $('#landing-screen').inert=true;
 await initAccountUI(notify);
 $('#landing-screen').inert=false;
 document.body.dataset.view='start';
 online.restore(renderRoom,notify,onDisconnect);
+}

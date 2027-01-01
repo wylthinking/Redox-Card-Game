@@ -1,4 +1,4 @@
-import type {ServerResponse} from 'node:http';
+export type CSVRow=(string|number|boolean|null|undefined)[];
 
 export type Phase='acid'|'base';
 export interface Environment { ph:Phase; atmosphere:'air'|'inert' }
@@ -57,14 +57,14 @@ export type BombEvent=
  | {kind:'draw';target:number;count:number;source:string}
  | {kind:'block'|'accept';target:number;count:number;source:string}
  | {kind:'valence';target:number;direction:'max'|'min';from?:string;to?:string;before?:number;after?:number;reason?:string};
-export interface LogRecord extends Partial<ReactionDetail> {
+export interface RecordEvent extends Partial<ReactionDetail> {
  type:string;text:string;time:string;round:number;turn:number;player:number;actor:string;
  bomb?:BombEvent;privatePlayer?:number;env:Environment;playedMol?:number;playedCard?:string;
  groups?:number;deltaE?:number;electronTransfer?:number;reward?:number;totalConsumed?:number;
  consumed?:Record<string,number>;produced?:Record<string,number>;
  passive?:boolean;burst?:boolean;utility?:boolean;
 }
-export interface Reaction extends ReactionDetail, Coefficients {
+export interface CombinedReaction extends ReactionDetail, Coefficients {
  id:string;name:string;
  oxidant:string;reductant:string;
  oxidantCoef:number;reductantCoef:number;
@@ -74,7 +74,7 @@ export interface Reaction extends ReactionDetail, Coefficients {
  sourceHalfReactions:[string,string];
  deltaE:number;
 }
-export interface Choice {reaction:Reaction;groups:number;deltaE:number}
+export interface Choice {reaction:CombinedReaction;groups:number;deltaE:number}
 export type Chooser=(options:Choice[])=>Choice;
 export interface Config extends Environment {playerCount:number;aiCount:number;initialHand:number}
 export interface GameState {
@@ -88,7 +88,7 @@ export interface GameState {
  winner:number|null;round:number;envSwitchAvailable:boolean;
  uraniumTurns:number[];
  uraniumEffects:{cardId:string;player:number;original:Pick<Card,'species'|'templateName'|'mol'>;remaining:number;skipFirst:boolean}[];
- turn:number;logs:LogRecord[];
+ turn:number;logs:RecordEvent[];
  pendingDefense?:DrawQueue|null;
  pendingUranium:{player:number;utilityIndex:number}|null;
  settings:Omit<Config,keyof Environment>;
@@ -97,18 +97,18 @@ export interface GameState {
 export type PublicState=Omit<GameState,'hands'|'deck'|'discard'|'settings'|'pendingDefense'|'pendingUranium'|'uraniumEffects'|'oxideCarry'>&{
  pendingDefense?:Defense|null;ownUranium:{cardId:string;remaining:number}[];drawCounts:number[];seat:number;deckCount:number;hands:(Card[]|{count:number})[];pendingUranium:{player:number}|null;
 };
-export type BombIntent={type:'bomb';sodiumId:string;fluorineId:string}
+export type WangZhaAction={type:'bomb';sodiumId:string;fluorineId:string}
  | {type:'block';sodiumId:string;fluorineId:string}
  | {type:'accept-draw'};
 export type ClientIntent=
- | BombIntent
+ | WangZhaAction
  | ({type:'env'}&Environment)
  | {type:'playCard';cardId:string;mol:number}
  | {type:'utility'|'uraniumChoice';cardId:string;mol?:never}
  | {type:'endTurn'};
 export type ActionPayload=ClientIntent&{revision:number};
 export type EngineIntent=
- | (BombIntent&{player:number})
+ | (WangZhaAction&{player:number})
  | ({type:'set-environment'}&Environment)
  | {type:'play-card';player:number;cardId:string;mol:number}
  | {type:'play-utility';player:number;index:number}
@@ -120,15 +120,10 @@ export interface Account extends Profile {
  id:string;username:string;role:'user'|'admin'|'banned';createdAt:string;lastLoginAt:string|null;
 }
 export interface RoomProfile extends Profile {accountId:string|null}
-export interface Member extends Omit<Identity,'code'>,RoomProfile {ready:boolean;seat?:number}
-export interface RoomState {
- code:string;revision:number;config:Config;steps:number;drawCounts?:number[];
- members:Member[];clients:Map<ServerResponse,Member>;
- departed?:Set<string>;game?:GameState;timer?:NodeJS.Timeout;closed?:boolean;updated?:number;
-}
+export interface RoomPlayer extends Omit<Identity,'code'>,RoomProfile {ready:boolean;seat?:number}
 export interface RoomView {
  code:string;revision:number;config:Config;hostId:string;
  phase:'game'|'lobby'|'result'|'closed';
- members:Omit<Member,'playerToken'>[];
+ members:Omit<RoomPlayer,'playerToken'>[];
  state?:PublicState;
 }

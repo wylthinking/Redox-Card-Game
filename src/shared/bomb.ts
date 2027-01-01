@@ -1,5 +1,6 @@
-import type {Card,GameState,Species,BombEvent,BombIntent} from './types.js';
-import {atomCounts,round2,SPECIES_DB,TEMPLATE_WHITELIST,TEMPLATE_COUNTS} from './chem-data.js';
+import {atomCounts} from './formula.ts';
+import type {Card,GameState,Species,BombEvent,WangZhaAction} from './types.ts';
+import {round2,SPECIES_DB,TEMPLATE_WHITELIST,TEMPLATE_COUNTS} from './chem-data.ts';
 
 export const BOMB_COST=2;
 function component(c:Card,formula:string){
@@ -9,7 +10,7 @@ export function bombPair(hand:Card[]){
  const sodium=hand.find(c=>component(c,'加钠')),fluorine=hand.find(c=>component(c,'通氟'));
  return sodium&&fluorine?{sodiumId:sodium.id,fluorineId:fluorine.id}:null;
 }
-export function consumePair(s:GameState,player:number,pair:Exclude<BombIntent,{type:'accept-draw'}>){
+export function consumePair(s:GameState,player:number,pair:Exclude<WangZhaAction,{type:'accept-draw'}>){
  const hand=s.hands[player];
  const indices=[pair.sodiumId,pair.fluorineId].map(id=>hand.findIndex(c=>c.id===id));
  if(!component(hand[indices[0]],'加钠')||!component(hand[indices[1]],'通氟'))throw Error('王炸需要本人各一张完整加钠、通氟');
@@ -58,7 +59,8 @@ function proposal(c:Card,d:Direction,base:boolean){
 const sample=<T>(values:T[])=>values[Math.floor(Math.random()*values.length)];
 // Select distinct original formulas, without bias towards larger stacks.
 // Prefer pairs for which both changes can really be made.
-export function changeValences(s:GameState,target:number):BombEvent[]{
+type ValenceEvent=Extract<BombEvent,{kind:'valence'}>;
+export function changeValences(s:GameState,target:number):ValenceEvent[]{
  const hand=s.hands[target].filter(c=>c.templateType!=='UTILITY');
  const choices=(d:Direction)=>{
   const byFormula=new Map<string,ReturnType<typeof proposal>>();
@@ -69,11 +71,11 @@ export function changeValences(s:GameState,target:number):BombEvent[]{
   return [...byFormula.values()];
  };
  const high=choices('max'),low=choices('min');
- const distinct=(a,b)=>a.card.species.formula!==b.card.species.formula;
+ const distinct=(a:{card:Card},b:{card:Card})=>a.card.species.formula!==b.card.species.formula;
  const paired=high.filter(a=>low.some(b=>distinct(a,b)));
  const up=sample(paired.length?paired:high);
  const down=sample(low.filter(b=>!up||distinct(up,b)));
- return (['max','min'] as const).map((direction,i):BombEvent=>{
+ return (['max','min'] as const).map((direction,i):ValenceEvent=>{
   const task=i?down:up;
   if(!task)return {kind:'valence',target,direction,reason:'无不同且满足白名单、守恒和精度要求的可变价物种'};
   const {card,to,mol}=task;

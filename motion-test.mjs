@@ -12,7 +12,7 @@ export async function testMotion({js,click,type,send,wait}){
  const mouse=(type,p)=>send('Input.dispatchMouseEvent',{type,...p,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
  const stage=async code=>{
   await js(`(async()=>{
-   const {localTransport:t}=await import('./transport.js'),{makeCard:c}=await import('./engine.js');
+   const {localTransport:t}=await import('/src/client/transport.ts'),{makeCard:c}=await import('/src/shared/engine.ts');
    const dispatch=t.dispatch;
    t.dispatch=function(s,a){
     t.dispatch=dispatch;${code}
@@ -123,7 +123,7 @@ export async function testCardPanel({js,click,type,send,wait}){
   if(await js("document.querySelector('#env-modal').offsetWidth>0"))await click('#confirm-env');
   await click('#settings-btn');await type('#player-count','2');await type('#ai-count',ai);await click('#start-game');
   await js(`(async()=>{
-   const {localTransport:t}=await import('./transport.js'),{makeCard:c}=await import('./engine.js');
+   const {localTransport:t}=await import('/src/client/transport.ts'),{makeCard:c}=await import('/src/shared/engine.ts');
    const dispatch=t.dispatch;
    t.dispatch=function(s,a){
     t.dispatch=dispatch;${fixture}
@@ -141,7 +141,7 @@ export async function testCardPanel({js,click,type,send,wait}){
  await hit('#study-tab');
  const checkStudy=async(ph,formula)=>{
   const report=await js(`(async()=>{
-   const {HALF_REACTIONS,REDOX_REACTIONS}=await import('./chem-data.js');
+   const {HALF_REACTIONS,REDOX_REACTIONS}=await import('/src/shared/half-reactions.ts');
    const box=document.querySelector('#study-pane'),f='${formula}';
    const halves=HALF_REACTIONS.filter(h=>h.environment==='${ph}'&&[h.from,h.to].includes(f));
    const combos=REDOX_REACTIONS.filter(r=>r.environment==='${ph}'&&[r.oxidant,r.reductant].includes(f)&&r.deltaE>0);

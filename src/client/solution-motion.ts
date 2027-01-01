@@ -1,4 +1,4 @@
-import {compact,enabled,skip} from './motion.js';
+import {compact,enabled,skip} from './ui/motion.ts';
 type Body={key:string;node:HTMLElement;x:number;y:number;vx:number;vy:number;w:number;h:number};
 const box=document.getElementById('solution-cards');
 let density=1;

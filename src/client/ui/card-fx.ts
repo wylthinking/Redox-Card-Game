@@ -1,8 +1,8 @@
-import type {TableView} from './engine.js';
-import type {Card} from './types.js';
-import {pretty} from './hand-view.js';
-import {compact,enabled,center,effect,fly,pulse,animate,shift,guard,skip} from './motion.js';
-import {reactionEffects} from './reaction-fx.js';
+import type {TableView} from '../../shared/engine.ts';
+import type {Card} from '../../shared/types.ts';
+import {pretty} from '../hand-view.ts';
+import {compact,enabled,center,effect,fly,pulse,animate,shift,guard,skip} from './motion.ts';
+import {reactionEffects} from './reaction-fx.ts';
 
 export function measureTable(){
  const hand=new Map<string,HTMLElement>(),zones=new Map<string,HTMLElement>();

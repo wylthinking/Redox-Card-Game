@@ -1,3 +1,5 @@
+> 此文件记录迁移前的旧版。TypeScript + Vite 版本的启动与测试方式见 [README](README.md)。
+
 # Windows 启动和联机验收记录
 
 ## 本地一键启动验收

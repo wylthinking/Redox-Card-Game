@@ -18,6 +18,64 @@ async function occupy(port){
 }
 const windows=process.platform==='win32';
 let secret;
+async function stop(child,exit){
+ if(child.exitCode===null&&child.signalCode===null){
+  if(windows)spawnSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true});
+  else process.kill(-child.pid);
+ }
+ await exit;
+}
+async function verifyDev(port,env){
+ // Explicit port when another project already occupies one of the defaults.
+ const viteEnv={...env,NO_COLOR:'1',REDOX_TEST_VITE_CACHE:join(dir,'vite-cache')};
+ delete viteEnv.REDOX_API_PORT;
+ if(held.length<2||port>3002)viteEnv.REDOX_API_PORT=String(port);
+ const child=spawn('npm run dev',[],{env:viteEnv,cwd:root,shell:true,windowsHide:true,
+  detached:!windows,stdio:['ignore','pipe','inherit']});
+ let timer;
+ const exit=once(child,'exit');
+ try{
+  const base=await new Promise((resolve,reject)=>{
+   timer=setTimeout(()=>reject(Error('Timed out starting Vite')),30000);
+   child.once('error',reject);
+   child.once('exit',()=>reject(Error('Vite exited early')));
+   let output='';
+   child.stdout.setEncoding('utf8').on('data',part=>{
+    output+=part;
+    const url=output.match(/http:\/\/127\.0\.0\.1:\d+\//);
+    if(url)resolve(url[0]);
+   });
+  });
+  const html=await (await fetch(base)).text();
+  assert(html.includes('/src/client/main.ts')&&html.includes('/@vite/client'));
+  for(const path of ['@vite/client','src/client/main.ts']){
+   const res=await fetch(base+path);
+   assert.equal(res.status,200);
+   assert.match(res.headers.get('content-type'),/javascript/);
+   await res.text();
+  }
+  const health=await fetch(base+'api/health');
+  assert.equal(health.headers.get('x-redox-api'),'1');
+  const rooms=base+'api/rooms';
+  const reply=await fetch(rooms,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({playerCount:2,aiCount:1,initialHand:5,ph:'acid',atmosphere:'air'})});
+  assert.equal(reply.status,201);
+  const {code,playerToken}=await reply.json();
+  const direct=await fetch('http://127.0.0.1:'+port+'/api/rooms/'+code);
+  assert.equal((await direct.json()).code,code);
+  const stream=await fetch(rooms+'/'+code+'/events',{headers:{Authorization:'Bearer '+playerToken},signal:AbortSignal.timeout(4000)});
+  assert.equal(stream.status,200);
+  const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  let frame='';
+  while(!frame.includes('\n\n')){const {value,done}=await reader.read();assert(!done);frame+=value}
+  assert.equal(JSON.parse(frame.split('data: ')[1]).phase,'lobby');
+  await reader.cancel();
+  console.log('npm run dev passed on '+base+' → '+port+' via POST + SSE');
+ }finally{
+  clearTimeout(timer);
+  await stop(child,exit);
+ }
+}
 async function verify(launcher,first){
  const env={...process.env,REDOX_DATA_DIR:dir,REDOX_LAUNCH:join(root,'start.bat')};
  for(const key of ['ADMIN_PASSWORD','ADMIN_USERNAME','HOST','PORT'])delete env[key];
@@ -47,21 +105,18 @@ async function verify(launcher,first){
   for(const base of [origin,'http://127.0.0.1:'+port]){
    assert.deepEqual(await (await fetch(base+'/api/health')).json(),{ok:true});
    const page=await (await fetch(base)).text();
-   assert(page.includes('type="module" src="/game.js"'));
-   const js=await fetch(base+'/game.js');
+   const script=page.match(/<script type="module"[^>]+src="(\/assets\/[\w.-]+\.js)"/);
+   assert(script);
+   const js=await fetch(base+script[1]);
    assert.equal(js.status,200);
    assert(js.headers.get('content-type').startsWith('text/javascript'));
    await js.text();
   }
+  if(launcher==='npm run server')await verifyDev(port,env);
   console.log(launcher+' passed on '+origin+' with '+held.length+' reserved ports');
  }finally{
   clearTimeout(timer);
-  // Stop only the launcher tree started above.
-  if(child.exitCode===null&&child.signalCode===null){
-   if(windows)spawnSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true});
-   else process.kill(-child.pid);
-  }
-  await exit;
+  await stop(child,exit);
  }
 }
 try{
@@ -70,6 +125,7 @@ try{
  await occupy(3001);
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);
  await verify('node server.js',false);
+ await verify('npm run server',false);
 }finally{
  for(const server of held)server.close();
  await rm(dir,{recursive:true,force:true,maxRetries:4});

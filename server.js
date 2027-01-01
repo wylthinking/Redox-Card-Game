@@ -4,8 +4,8 @@ import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const cwd=new URL('.',import.meta.url);
-const compiler=fileURLToPath(new URL('./node_modules/typescript/bin/tsc',cwd));
-if(!existsSync(compiler)||!existsSync(new URL('./node_modules/@types/node/package.json',cwd))){
+process.chdir(fileURLToPath(cwd));
+if(['tsx','vite','typescript','@types/node'].some(name=>!existsSync('./node_modules/'+name+'/package.json'))){
   console.log('首次启动，正在安装锁文件中的编译工具…');
   const command=existsSync(new URL('./node_modules/',cwd))?'install --no-save':'ci';
   const install=spawnSync('npm '+command+' --include=dev --ignore-scripts --no-audit --no-fund',{
@@ -14,11 +14,7 @@ if(!existsSync(compiler)||!existsSync(new URL('./node_modules/@types/node/packag
   if(install.error)throw install.error;
   if(install.status!==0)process.exit(install.status??1);
 }
-if(!existsSync(compiler)){
-  console.error('缺少 TypeScript，请在项目目录执行 npm ci。');
-  process.exit(1);
-}
-const build=spawnSync(process.execPath,[compiler],{cwd,stdio:'inherit'});
-if(build.error)throw build.error;
-if(build.status!==0)process.exit(build.status??1);
-await import('./dist/server.js');
+const {build}=await import('vite');
+await build();
+await import('tsx/esm');
+await import('./src/server/server.ts');

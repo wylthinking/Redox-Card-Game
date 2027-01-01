@@ -1,6 +1,7 @@
-import {bombPair} from './dist/bomb.js';
-import {createGame,makeCard,playCard,uraniumElement} from './dist/engine.js';
-import {recordsCSV} from './dist/records.js';
+import {isRoomView} from './src/shared/protocol.ts';
+import {bombPair} from './src/shared/bomb.ts';
+import {createGame,makeCard,playCard,uraniumElement} from './src/shared/engine.ts';
+import {recordsCSV} from './src/shared/records.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {withServer} from './test-server.mjs';
@@ -8,16 +9,19 @@ import {withServer} from './test-server.mjs';
 await withServer(async origin=>{
  const api=origin+'/api/rooms';
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
- for(const path of ['index.html','style.css','game.js','account-ui.js','panels.js','bomb.js','card-study.js','records.js','engine.js','transport.js','chem-data.js']){
+ const page=await (await fetch(origin)).text();
+ const paths=Array.from(page.matchAll(/(?:src|href)="\/(assets\/[\w.-]+\.(?:js|css))"/g),m=>m[1]);
+ assert(paths.some(p=>p.endsWith('.css'))&&paths.some(p=>p.endsWith('.js')));
+ for(const path of ['index.html',...paths]){
   const asset=await fetch(origin+'/'+path);
   assert.equal(asset.status,200);
   assert(asset.headers.get('content-type').startsWith('text/'+(path.endsWith('js')?'javascript':path.split('.')[1])));
   const body=await asset.text();
   assert(body.length>0);
-  if(path==='index.html')assert.match(body,/<script type="module" src="\/game\.js"[^>]*>/);
+  if(path==='index.html')assert.equal(page,body);
   if(path.endsWith('.js')){
    assert.doesNotMatch(body,/^\s*</);
-   assert.equal(body,await readFile(new URL('./dist/'+path,import.meta.url),'utf8'));
+   assert.equal(body,await readFile(new URL('./dist/client/'+path,import.meta.url),'utf8'));
    const head=await fetch(origin+'/'+path+'?v=test',{method:'HEAD'});
    assert.equal(head.status,200);
    assert.equal(head.headers.get('content-type'),asset.headers.get('content-type'));
@@ -46,6 +50,7 @@ await withServer(async origin=>{
    buffer=buffer.slice(boundary+2);
    if(!frame.includes('data: '))return this.next();
    const view=JSON.parse(frame.split('data: ')[1]);
+   assert(isRoomView(view),'invalid SSE view: '+view.phase);
    assert(view.revision>revision);revision=view.revision;
    assert(!JSON.stringify(view).includes('playerToken'));
    return view;
@@ -91,6 +96,10 @@ await withServer(async origin=>{
   const act=(body,status=200,m=host)=>post(path+'/action',{revision:view.revision,...body},m,status);
   const env={type:'env',ph:'base',atmosphere:'inert'};
   await act({type:'endTurn'},400);
+  await act({...env,ph:'neutral'},400);
+  await act({...env,revision:String(view.revision)},400);
+  await act({...env,winner:0},400);
+  await act({type:'unknown'},400);
   if(members[1])await act(env,409,members[1]);
   await act(env);view=await events.next();
   await act(env,400);

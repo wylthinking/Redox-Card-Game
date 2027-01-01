@@ -1,18 +1,23 @@
 {
   "type": "module",
   "scripts": {
-    "dev": "node --watch-path=src server.js",
-    "check": "node --check server.js && tsc --noEmit",
-    "build": "tsc",
-    "prepare": "npm run build",
+    "dev": "vite",
+    "server": "tsx src/server/server.ts",
+    "check": "tsc --noEmit",
+    "build": "vite build && tsc --noEmit",
     "start": "node server.js",
-    "pretest": "npm run build",
-    "test": "node self-test.mjs && node online-test.mjs && node accounts-test.mjs",
-    "test:startup": "node startup-test.mjs",
-    "test:browser": "npm run build && node browser-test.mjs"
+    "self-test": "tsx src/shared/self-test.ts",
+    "test:online": "tsx online-test.mjs",
+    "test:accounts": "tsx accounts-test.mjs",
+    "test": "npm run build && npm run self-test && npm run test:online && npm run test:accounts",
+    "test:browser": "npm run build && node browser-test.mjs",
+    "test:startup": "node startup-test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "typescript": "^5.9.3"
-  }
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  },
+  "private": true
 }
