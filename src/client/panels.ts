@@ -1,3 +1,4 @@
+import {motionLevel} from './preferences.ts';
 import {exportCSV} from './records.ts';
 import {HALF_REACTIONS,directedHalf} from '../shared/half-reactions.ts';
 import {availableActions,type TableView,type TableAction} from '../shared/engine.ts';
@@ -43,7 +44,7 @@ export function draggable(panel:HTMLElement){
   const x=panel.offsetLeft,y=panel.offsetTop;
   place(x,y,true);
   try{localStorage.setItem(key,JSON.stringify([panel.offsetLeft,panel.offsetTop]))}catch{}
-  if(typeof panel.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&!document.body.classList.contains('still'))
+  if(typeof panel.animate==='function'&&motionLevel()==='full')
    panel.animate([{translate:(x-panel.offsetLeft)+'px '+(y-panel.offsetTop)+'px'},{translate:'0px 0px'}],{duration:140,easing:'ease-out'});
  }
  bar.onpointerup=bar.onpointercancel=bar.onlostpointercapture=release;

@@ -1,0 +1,113 @@
+import {pretty} from './hand-view.ts';
+import {motionLevel} from './preferences.ts';
+import {ScenePhysics,dt} from './scene-physics.ts';
+import {compact} from './ui/motion.ts';
+import {playWave,viewport,type WaveKind} from './ui/wave.ts';
+
+export function initStartScene(){
+ const scene=document.getElementById('start-scene'),layer=document.getElementById('particles');
+ const clear=document.querySelector<HTMLButtonElement>('#clear-scene');
+ let finishWave:(()=>void)|undefined;
+ const world=new ScenePhysics();
+ const nodes=world.bodies.map(()=>{
+  const el=document.createElement('div');
+  el.hidden=true;layer.append(el);return el;
+ });
+ const flashes=Array.from({length:6},()=>{
+  const el=document.createElement('i');el.className='spark';layer.append(el);return el;
+ });
+ let next=0,frame=0,last=0,acc=0,interval=0,hold=0;
+ world.flash=(x,y)=>{
+  const spark=flashes[next++%flashes.length];
+  spark.style.left=x+'px';spark.style.top=y+'px';
+  spark.animate?.([{scale:.2,opacity:1},{scale:1.55,opacity:0}],380);
+ };
+ function paint(){
+  for(let i=0;i<nodes.length;i++){
+   const el=nodes[i],p=world.bodies[i];
+   if(el.hidden===p.active)el.hidden=!p.active;
+   if(!p.active)continue;
+   if(el.dataset.formula!==p.formula||Number(el.dataset.coef)!==p.coefficient){
+    el.dataset.formula=p.formula;el.dataset.coef=String(p.coefficient);
+    el.className='scene-card '+p.state;
+    const label=(p.coefficient===1?'':p.coefficient+' ')+pretty(p.formula);
+    el.textContent=label;
+    el.style.fontSize=Math.min(world.w*.26,world.w*1.35/label.length)+'px';
+   }
+   const tilt=Math.max(-13,Math.min(13,p.vx*.028));
+   el.style.transform='translate3d('+(p.x-world.w/2)+'px,'+(p.y-world.h/2)+'px,0) rotate('+tilt+'deg)';
+  }
+ }
+ function tick(now:number){
+  frame=requestAnimationFrame(tick);
+  if(last&&now-last<interval-1)return;
+  acc+=last?Math.min(.1,(now-last)/1000):dt;
+  last=now;
+  while(acc>=dt){world.step();acc-=dt}
+  paint();
+ }
+ function reset(){
+  world.clear();paint();last=acc=0;
+  for(const a of scene.getAnimations({subtree:true}))a.cancel();
+ }
+ function sync(){
+  cancelAnimationFrame(frame);last=0;
+  const view=document.body.dataset.view;
+  const visible=view==='start'||view==='join'||(view==='setup'&&document.getElementById('setup-motion').hidden);
+  scene.hidden=!visible;
+  const dim=view!=='start'||!!document.querySelector('dialog[open]');
+  const level=motionLevel();
+  scene.classList.toggle('dim',dim);
+  interval=dim?80:level==='lite'?50:compact.matches?33:16;
+  if(!visible||level==='off'){finishWave?.();reset();return}
+  if(!document.hidden&&!hold&&!finishWave)frame=requestAnimationFrame(tick);
+ }
+ function resize(){
+  finishWave?.();
+  world.resize(innerWidth,innerHeight);
+  layer.style.setProperty('--pw',world.w+'px');layer.style.setProperty('--ph',world.h+'px');
+  for(const el of nodes)delete el.dataset.formula;
+  sync();
+ }
+ const phButtons=document.querySelectorAll<HTMLButtonElement>('.ph-switch button');
+ function sweep(kind:WaveKind){
+  if(finishWave)return;
+  cancelAnimationFrame(frame);
+  clear.disabled=true;
+  for(const button of phButtons)button.disabled=true;
+  const done=()=>{
+   finishWave=undefined;
+   reset();
+   for(const button of phButtons)button.disabled=false;
+   if(kind==='bomb'){
+    clear.querySelector('span').textContent='已清场';
+    hold=window.setTimeout(()=>{
+     hold=0;clear.disabled=false;clear.querySelector('span').textContent='王炸';sync();
+    },4000);
+   }else{
+    world.env.ph=kind;
+    clear.disabled=!!hold;
+   }
+   sync();
+  };
+  if(motionLevel()==='off'){done();return}
+  const targets=nodes.flatMap((node,i)=>node.hidden?[]:[{
+   rect:node.getBoundingClientRect(),
+   hit:()=>{world.bodies[i].active=false;node.hidden=true}
+  }]);
+  finishWave=playWave(kind,viewport(),targets,done);
+ }
+ for(const button of phButtons)button.onclick=()=>{
+  if(button.dataset.ph===world.env.ph)return;
+  for(const b of phButtons)b.setAttribute('aria-pressed',String(b===button));
+  sweep(button.dataset.ph==='base'?'base':'acid');
+ };
+ clear.onclick=()=>sweep('bomb');
+ const observer=new MutationObserver(sync);
+ observer.observe(document.body,{attributes:true,attributeFilter:['data-view']});
+ for(const dialog of document.querySelectorAll('dialog'))observer.observe(dialog,{attributes:true,attributeFilter:['open']});
+ document.addEventListener('visibilitychange',sync);
+ document.addEventListener('motionlevel',sync);
+ window.addEventListener('resize',resize);
+ resize();
+}

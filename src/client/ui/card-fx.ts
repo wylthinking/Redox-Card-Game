@@ -1,7 +1,8 @@
+import {playTableWave,cancelTableWave} from './wave.ts';
 import type {TableView} from '../../shared/engine.ts';
 import type {Card} from '../../shared/types.ts';
 import {pretty} from '../hand-view.ts';
-import {compact,enabled,center,effect,fly,pulse,animate,shift,guard,skip} from './motion.ts';
+import {compact,lite,enabled,center,effect,fly,pulse,animate,shift,guard,skip} from './motion.ts';
 import {reactionEffects} from './reaction-fx.ts';
 
 export function measureTable(){
@@ -15,12 +16,14 @@ export function measureTable(){
   if(!rects.has(el))rects.set(el,el.getBoundingClientRect());
  }
  const seats=Array.from(document.querySelectorAll<HTMLElement>('#seats .seat'),el=>rects.get(el));
- return {hand,zones,seats,rects};
+ const zoneBounds=new Map<string,DOMRect>();
+ for(const el of document.querySelectorAll<HTMLElement>('#solution-cards,.zone-cards'))zoneBounds.set(el.id,el.getBoundingClientRect());
+ return {hand,zones,seats,rects,zoneBounds};
 }
 export type Layout=ReturnType<typeof measureTable>;
-function showDeck(duration:number){
+function showDeck(duration:number,delay=0){
  const pile=effect('draw-pile',{x:innerWidth/2,y:innerHeight/2},'⇄');
- fly(pile,[{opacity:0,scale:.7},{opacity:1,scale:1,offset:.12},{opacity:1,offset:.75},{opacity:0,scale:.85}],duration);
+ fly(pile,[{opacity:0,scale:.7},{opacity:1,scale:1,offset:.12},{opacity:1,offset:.75},{opacity:0,scale:.85}],duration,delay);
 }
 function deal(target:DOMRect,delay:number,opening:boolean,count:number,card?:Card){
  if(!target)return;
@@ -45,7 +48,7 @@ function deal(target:DOMRect,delay:number,opening:boolean,count:number,card?:Car
   {transform:end,opacity:1,offset:.92},{transform:end,opacity:0}
  ],duration,delay,opening?'cubic-bezier(.18,.82,.22,1)':'ease-in-out');
 }
-function draw(before:TableView,after:TableView,old:Layout,next:Layout){
+function draw(before:TableView,after:TableView,old:Layout,next:Layout,wait=0){
  let serial=0;
  const shifted=new Set<HTMLElement>();
  for(const [id,node] of next.hand){
@@ -61,12 +64,12 @@ function draw(before:TableView,after:TableView,old:Layout,next:Layout){
   const added=Array.isArray(hand)?hand.filter(c=>!ids.has(c.id)):[];
   const count=Array.isArray(hand)?added.length:('drawCounts' in after?after.drawCounts[i]:0);
   if(!count)return;
-  if(!serial)showDeck(440);
-  const samples=count>4||after.hands.length>=8||compact.matches?1:count;
+  if(!serial)showDeck(440,wait);
+  const samples=count>4||after.hands.length>=8||lite()||compact.matches?1:count;
   for(let n=0;n<samples;n++){
    const node=next.hand.get(added[n]?.id);
    const target=next.rects.get(node)??next.seats[i];
-   const delay=55*(serial++%5);
+   const delay=wait+55*(serial++%5);
    deal(target,delay,false,samples===1?count:1,node?added[n]:undefined);
    if(node){
     if(!old.hand.has(added[n].id)&&!shifted.has(node))animate(node,[{opacity:.42},{opacity:1}],160,delay+550);
@@ -80,9 +83,10 @@ export function resetTableFx(){previous=null;skip()}
 export function beforePaint(s:TableView,restore:boolean){
  let old:Layout;
  const before=previous;previous=s;
- // Never resume a frozen animation over a different authoritative revision.
+ // Drop stale effects on restore, backgrounding or static mode.
  if(restore||!enabled()){skip();return ()=>{}}
  if(before===s)return ()=>{};
+ cancelTableWave();
  if(before)guard(()=>old=measureTable());
  return ()=>guard(()=>{
   // Reveal the first newly drawn slot inside a scrollable hand, without
@@ -102,7 +106,7 @@ export function beforePaint(s:TableView,restore:boolean){
    showDeck(850);
    s.hands.forEach((h:Card[]|{count:number},i)=>{
     const count=Array.isArray(h)?h.length:h.count;
-    const samples=s.hands.length>5||count>7||compact.matches?1:count;
+    const samples=s.hands.length>5||count>7||lite()||compact.matches?1:count;
     for(let n=0;n<samples;n++)deal(next.seats[i],(n+i)*50,true,n===0?count-samples+1:1);
    });
    return;
@@ -113,7 +117,10 @@ export function beforePaint(s:TableView,restore:boolean){
   const held=before.hands[player],now=s.hands[player];
   const source=Array.isArray(held)&&Array.isArray(now)?held.find(c=>!now.some(x=>x.id===c.id&&x.mol===c.mol)):null;
   const origin=old.rects.get(old.hand.get(source?.id))??old.seats[player];
-  draw(before,s,old,next);
-  reactionEffects(records,old,next,origin);
+  const bomb=records.some(r=>r.bomb?.kind==='clear');
+  const phChanged=before.env.ph!==s.env.ph;
+  if(bomb||phChanged)playTableWave(bomb?'bomb':s.env.ph,old);
+  draw(before,s,old,next,bomb?(lite()?300:440):0);
+  if(!bomb)reactionEffects(records,old,next,origin,phChanged);
  });
 }

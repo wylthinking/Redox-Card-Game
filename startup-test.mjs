@@ -29,7 +29,7 @@ async function verifyDev(port,env){
  // Explicit port when another project already occupies one of the defaults.
  const viteEnv={...env,NO_COLOR:'1',REDOX_TEST_VITE_CACHE:join(dir,'vite-cache')};
  delete viteEnv.REDOX_API_PORT;
- if(held.length<2||port>3002)viteEnv.REDOX_API_PORT=String(port);
+ if(![3000,3001].every(p=>held.some(s=>s.address().port===p))||port>3002)viteEnv.REDOX_API_PORT=String(port);
  const child=spawn('npm run dev',[],{env:viteEnv,cwd:root,shell:true,windowsHide:true,
   detached:!windows,stdio:['ignore','pipe','inherit']});
  let timer;
@@ -118,7 +118,7 @@ async function verify(launcher,first){
   }
   if(batch){
    const front=output.match(/前端就绪 (http:\/\/localhost:(\d+))\s/);
-   assert(Number(front[2])>5173);
+   assert(Number(front[2])>5199,'Vite should escape the entire unavailable default range');
    assert(output.includes('后端就绪 '+origin+'/api/health'));
    await verifyProxy(front[1]+'/',port);
   }
@@ -132,7 +132,8 @@ async function verify(launcher,first){
 try{
  await occupy(3000);
  await verify('npm start',true);
- if(windows)await occupy(5173);
+ // Cover both active listeners and Windows reservations (EACCES).
+ if(windows)for(let port=5173;port<=5199;port++)await occupy(port);
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);
  await occupy(3001);
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);

@@ -43,9 +43,8 @@ export async function testMotion({js,click,type,send,wait}){
  await type('#player-count','12');await type('#hand-count','16');await type('#ai-count','0');
  await click('#start-game');
  assert(await js("document.querySelectorAll('.deal.opening').length===12&&[...document.querySelectorAll('.deal')].every(el=>el.textContent==='×16'&&!el.querySelector('strong')&&getComputedStyle(el).pointerEvents==='none')"));
- await click('#motion-toggle');
- assert(await js("document.querySelector('.deal').getAnimations()[0].playState==='paused'"));
- await click('#motion-toggle');await click('#skip-deal');assert(await js("!document.querySelector('.fx-node')"));
+ assert(await js("!document.querySelector('#motion-toggle,#skip-motion,#skip-deal')"));
+ await wait("!document.querySelector('.fx-node')");
  await stage("s.hands[0]=[c('Na+',.63),c('Na+',.37)];s.solution=[c('Na+',.25),c('Cl-',.01)];");
  assert(await js("document.querySelectorAll('#hand .card').length===1&&document.querySelector('#hand .stack').dataset.mol==='1'"));
  await click('#hand .stack');
@@ -72,11 +71,15 @@ export async function testMotion({js,click,type,send,wait}){
  assert.equal(await js(coord),'');
  await js(pool+".style.cssText=''");
  await wait(pool+".dataset.motion==='moving'");
- await click('#motion-toggle');assert.equal(await js(pool+'.dataset.motion'),'paused');
- await click('#motion-toggle');
+ for(const level of ['lite','off','full']){
+  await click('#settings-btn');await click('#setup-motion');await click('#setup-cancel');
+  assert.equal(await js("document.documentElement.dataset.motion"),level);
+  await wait(pool+".dataset.motion==='"+(level==='off'?'paused':'moving')+"'");
+  assert.equal(await js("document.querySelector('#capacity').textContent"),'0.63');
+ }
  for(const value of ['reduce','no-preference']){
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
-  await wait(pool+".dataset.motion==='"+(value==='reduce'?'paused':'moving')+"'");
+  assert.equal(await js(pool+'.dataset.motion'),'moving');
  }
  await click('#hand .card');await click('#play-card');
  assert.equal(await js("document.querySelector('#hand-size').textContent"),'0');
@@ -99,10 +102,9 @@ export async function testMotion({js,click,type,send,wait}){
  await click('#end-turn');await js("document.querySelector('#turn-atmosphere').value='air'");
  await click('#confirm-env');await click('#end-turn');
  assert(await js("['.product.gas','.product.solid','.glow.passive'].every(s=>document.querySelector(s))&&document.querySelector('#ap').innerText.includes('1.00')"));
- await click('#motion-toggle');await click('#confirm-env');
- assert(await js("!document.querySelector('.fx-node')"));
- await click('#motion-toggle');assert(await js("!document.querySelector('.fx-node')"));
- console.log('Motion passed: wheels, touch, virtual slots, 12-seat deal, stack/split/win, pool, density, pause, reduced motion, draw privacy, transfer, cleanup');
+ await click('#confirm-env');
+ await wait("!document.querySelector('.fx-node')");
+ console.log('Motion passed: wheels, touch, virtual slots, 12-seat deal, stack/split/win, pool, density, three manual levels, system override protection, draw privacy, transfer, cleanup');
 }
 
 export async function testCardPanel({js,click,type,send,wait}){
@@ -185,9 +187,28 @@ export async function testCardPanel({js,click,type,send,wait}){
  await hit('[data-mol="0.01"]');await hit('#play-card');
  assert.equal(await js("document.querySelector('#solid-total').textContent"),'0.01 mol');
  await size(1240,790);
+ await stage("s.solution=[c('Fe2+'),c('Na+')];");
+ await click('#end-turn');
+ await js("document.querySelector('#turn-ph').value='base';document.querySelector('#turn-atmosphere').value='inert'");
+ await click('#confirm-env');
+ assert(await js(`(()=>{
+  const board=document.querySelector('.arena').getBoundingClientRect();
+  const wave=document.querySelector('.sweep.base').getBoundingClientRect();
+  return Math.abs(wave.top-board.top)<1&&Math.abs(wave.bottom-board.bottom)<1&&
+   !!document.querySelector('.wave-copies [data-formula="Fe2+"]');
+ })()`));
+ await wait("!document.querySelector('.sweep')");
+ assert(await js("!!document.querySelector('#solid-cards [data-formula=\"Fe(OH)2\"]')&&!!document.querySelector('#solution-cards [data-formula=\"Na+\"]')"));
+ await click('#end-turn');await js("document.querySelector('#turn-ph').value='acid'");await click('#confirm-env');
+ assert(await js("!!document.querySelector('.sweep.acid')"));
+ await wait("!document.querySelector('.sweep')");
  await stage("s.hands[0]=[c('加钠'),c('通氟'),c('Fe2+')];s.actionPoints=2;s.solution=[c('Na+')];s.solids=[c('S')];s.gases=[c('O2')];");
  await hit('#bomb-btn');
- assert(await js("!document.querySelector('.arena .species-pill')&&document.querySelector('#deck-count').innerText==='188'&&document.querySelectorAll('.wave').length===2"));
+ assert(await js("!document.querySelector('.arena .species-pill')&&document.querySelector('#deck-count').innerText==='188'&&document.querySelectorAll('.sweep.bomb .bomb-projectile').length===2&&document.querySelectorAll('.wave-copies .species-pill').length===3"));
+ assert.equal(await js("getComputedStyle(document.querySelector('#env-modal .modal-card')).visibility"),'hidden');
+ await wait("document.querySelector('.sweep.bomb .wave-front')&&!document.querySelector('.bomb-projectile')");
+ await wait("!document.querySelector('.sweep,.wave-copies,.arena.sweeping')");
+ assert.equal(await js("getComputedStyle(document.querySelector('#env-modal .modal-card')).visibility"),'visible');
  await click('#confirm-env');await click('#record-btn');
  assert(await js("document.querySelector('#records').innerText.includes('王炸')"));
  await stage("s.hands[0]=[c('过滤'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solids=[c('Fe',8)];");
@@ -200,8 +221,11 @@ export async function testCardPanel({js,click,type,send,wait}){
  await wait("document.querySelectorAll('.seat b')[1].innerText.startsWith('1 张')");
  assert.equal(await js("document.querySelector('#deck-count').innerText"),'190');
  await stage("s.solution=[c('Fe2+',.01),c('Cl-',10)];s.solids=[c('Fe')];s.gases=[c('O2')];");
- for(const width of [320,360,768,1366]){
-  await size(width,690);await delay(200);
+ for(const [width,height] of [[320,690],[360,740],[740,360],[768,690],[1366,800],[1920,927]]){
+  await size(width,height);await delay(200);
+  const cardSizes=await js(`['#hand .card','#solution-cards .species-pill','.zone-cards .species-pill']
+   .map(selector=>[...document.querySelectorAll(selector)].map(n=>n.offsetWidth))`);
+  console.log('Card widths (hand, solution, gas/solid)',width,height,cardSizes.map(group=>[...new Set(group)]));
   assert(await js(`(()=>{
    const widths=innerWidth>767?[[80,92],[58,120],[64,88]]:[[68,78],[50,96],[54,74]];
    const ions=document.querySelectorAll('#solution-cards .species-pill');
@@ -214,4 +238,144 @@ export async function testCardPanel({js,click,type,send,wait}){
   })()`),'Card widths and contents at '+width);
  }
  console.log('Card UI passed: pointer hit testing, drag, acid/base study, 3/4 drums, 0.01/0.37/safe limit, mobile, bomb and block');
+}
+
+export async function testMenu({js,click,send,wait}){
+ const size=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+ const active="document.querySelectorAll('#particles .scene-card:not([hidden])').length";
+ const mode="document.documentElement.dataset.motion";
+ const positions="[...document.querySelectorAll('#particles .scene-card:not([hidden])')].map(n=>n.style.transform).join()";
+ let previous;
+ for(const [w,h] of [[360,740],[1366,800],[1920,927],[360,520],[360,320],[740,360]]){
+  await size(w,h);
+  const [single,online]=await js(`[...document.querySelectorAll('.mode-picker button')].map(button=>{
+   const r=button.getBoundingClientRect();
+   return {width:button.offsetWidth,height:button.offsetHeight,font:parseFloat(getComputedStyle(button).fontSize),
+    centered:Math.abs(r.x+r.width/2-innerWidth/2)<1,hit:button.contains(document.elementFromPoint(innerWidth/2,r.y+r.height/2))};
+  })`);
+  assert.deepEqual(single,online);
+  assert(single.centered&&single.hit&&single.width>=250&&single.height>=44&&single.font>=16);
+  if(w===1920)assert(Math.abs(single.width-444*.8)<1&&Math.abs(single.height-76*.8)<1&&Math.abs(single.font-24.32*.8)<.1);
+  if(w>=1366)assert(single.width>previous.width&&single.height>previous.height&&single.font>previous.font);
+  previous=single;
+  console.log('Mode buttons',w,h,single);
+  assert(await js(`(()=>{
+   const controls=[...document.querySelectorAll('#landing-screen button,.home-brand h1,.air-label')].filter(el=>el.offsetWidth);
+   const rects=controls.map(el=>el.getBoundingClientRect());
+   const brand=document.querySelector('.home-brand').getBoundingClientRect();
+   const tools=document.querySelector('.home-tools').getBoundingClientRect();
+   return (brand.top>=tools.bottom||brand.left>=tools.right)&&
+    rects.length===14&&rects.every((r,i)=>r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth&&
+    rects.every((s,j)=>i===j||r.right<=s.left||r.left>=s.right||r.bottom<=s.top||r.top>=s.bottom));
+  })()`),'menu collision '+w+'x'+h);
+ }
+ await size(1366,800);
+ if(await js(mode)==='off')await click('#motion-btn');
+ await wait(active+'>=6');
+ await click('#credits-btn');
+ await wait("document.querySelector('#credits-dialog').open&&document.querySelector('#start-scene.dim')");
+ assert.equal(await js("document.querySelectorAll('dialog[open]').length"),1);
+ await click('#credits-dialog button');
+ await click('#theme-btn');await click('#sound-btn');await click('#motion-btn');
+ await send('Page.reload');
+ await wait("document.body?.dataset.view==='start'&&"+mode+"==='lite'&&"+active+">0");
+ assert(await js("document.documentElement.dataset.theme==='dark'&&document.querySelector('#sound-btn').ariaPressed==='false'"));
+ await click('#motion-btn');assert.equal(await js(mode),'off');assert.equal(await js(active),0);
+ await click('#motion-btn');await wait(active+'>=2');
+ await js("Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))");
+ const frozen=await js(positions);
+ await delay(160);assert.equal(await js(positions),frozen);
+ await js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
+ // Fix two visible cards at opposite ends to check the actual front, independently
+ // of the current random deal. All subsequent frames use the real scene callbacks.
+ for(const kind of ['base','bomb','acid']){
+  await wait(active+'>=2');
+  const swept=await js(`(async()=>{
+   const kind='${kind}',bomb=kind==='bomb';
+   const cards=[...document.querySelectorAll('#particles .scene-card:not([hidden])')];
+   const [near,far]=cards;
+   const nearPos=bomb?'translate(52vw,45vh)':kind==='acid'?'translate(40vw,75vh)':'translate(40vw,10vh)';
+   const farPos=kind==='base'?'translate(80vw,75vh)':'translate(4vw,6vh)';
+   near.style.transform=nearPos;far.style.transform=farPos;
+   document.querySelector(bomb?'#clear-scene':'[data-ph='+kind+']').click();
+   const layer=document.querySelector('.sweep.'+kind);
+   const paired=layer.querySelectorAll('.bomb-projectile');
+   if(bomb&&(paired.length!==2||!paired[0].textContent.includes('加钠')||!paired[1].textContent.includes('通氟')))return false;
+   let intermediate=false,frontSeen=false;
+   for(let i=0;i<180&&layer.isConnected;i++){
+    const front=layer.querySelector('.wave-front');
+    if(!front){
+     if(!bomb||near.hidden||far.hidden)return false;
+    }else{
+     if(layer.querySelector('.bomb-projectile'))return false;
+     const r=front.getBoundingClientRect();
+     if(!bomb&&(kind==='acid'?r.top:r.bottom)>0&&(kind==='acid'?r.top:r.bottom)<innerHeight)frontSeen=true;
+     if(near.hidden&&!far.hidden)intermediate=true;
+     if(far.hidden&&!near.hidden)return false;
+    }
+    await new Promise(requestAnimationFrame);
+   }
+   return !layer.isConnected&&intermediate&&(bomb||frontSeen);
+  })()`);
+  assert(swept,'progressive contact: '+kind);
+  if(kind==='bomb'){
+   assert.equal(await js(active),0);
+   await delay(3750);assert.equal(await js(active),0);
+   await wait(active+'>0');
+  }
+ }
+await click('#theme-btn');await click('#sound-btn');
+ const result=await js(`(async()=>{
+  const {ScenePhysics,collisionPair}=await import('/src/client/scene-physics.ts');
+  const w=new ScenePhysics();w.resize(900,600);
+  const advance=n=>{for(let i=0;i<n;i++)w.step()};
+  const active=()=>w.bodies.filter(p=>p.active);
+  const batches=new Set();
+  // Verify the draw before any collisions can turn the new cards into products.
+  const checkBatch=()=>{
+   const batch=active();
+   batches.add(batch.map(p=>p.formula).join(','));
+   return batch.length===10&&batch.filter(p=>p.x<0&&p.vx>3000).length===5&&
+    batch.filter(p=>p.x>w.width&&p.vx< -3000).length===5;
+  };
+  w.step();
+  const opening=checkBatch();
+  advance(120*5-2);
+  let periodic=true;
+  for(let i=0;i<12;i++){
+   if(active().some(p=>p.vx!==0))periodic=false;
+   w.step();
+   if(!checkBatch())periodic=false;
+   advance(120*5-1);
+  }
+  const fresh=batches.size===13;
+  w.clear();
+  w.spawn('Na+',320,300,30,0);w.spawn('Na+',650,300,-30,0);
+  advance(120*5-1);
+  const persistent=active().length===2&&active().every(p=>p.formula==='Na+');
+  w.step();
+  const replaced=checkBatch();
+  w.clear();
+  const find=f=>w.bodies.find(p=>p.active&&p.formula===f);
+  w.spawn('SO2',321,350,28,0);w.spawn('Cl2',579,350,-28,0);
+  advance(150);
+  const ceiling=find('SO2')?.y<60;
+  advance(120);
+  const gasPair=find('Cl-')?.coefficient===2&&!!find('SO4^2-');
+  w.clear();w.spawn('Fe',450,220,0,0);w.spawn('Fe',450,340,0,0);advance(240);
+  const ys=w.bodies.filter(b=>b.active).map(b=>b.y).sort((a,b)=>a-b);
+  const stacked=ys[1]>540&&ys[1]-ys[0]>95;
+  w.spawn('Cl2',451,ys[0],0,0);advance(1);
+  const ion=find('Fe2+');
+  w.spawn('Cl2',ion.x,ion.y-25,0,0);advance(1);
+  const again=!!find('Fe3+');
+  w.clear();w.spawn('Ag+',460,300,0,0);w.spawn('O2^2-',400,300,0,0);advance(150);
+  const phases=find('Ag')?.y>540&&find('O2')?.y<60;
+  w.clear();w.env.ph='base';
+  return {persistent,periodic,fresh,opening,replaced,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
+   !!collisionPair('base','Fe(OH)2','CrO4^2-')};
+ })()`);
+ assert(Object.values(result).every(Boolean),JSON.stringify(result));
+ await send('Emulation.clearDeviceMetricsOverride');
+ console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 12 fresh batches of 10 in 60s (5 per side), directional sweeps, bomb contact and 4s clear, gas/solid products and collisions');
 }

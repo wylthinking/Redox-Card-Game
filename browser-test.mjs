@@ -1,5 +1,5 @@
 import {createServer as createVite} from 'vite';
-import {testMotion,testCardPanel} from './motion-test.mjs';
+import {testMenu,testMotion,testCardPanel} from './motion-test.mjs';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -89,17 +89,28 @@ async function withFrontend(test){
 await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,send,wait})=>{
  const visible=id=>js("!!document.querySelector('"+id+"').offsetWidth");
  assert(!await visible('.app-shell'));
+ await testMenu({js,click,send,wait});
  for(const [button,screen,cancel] of [
   ['#single-player-btn','#setup-screen','#setup-cancel'],
-  ['#settings-menu-btn','#setup-screen','#setup-back'],
+  ['#settings-menu-btn','#settings-dialog','#settings-dialog .modal-close'],
   ['#join-btn','#join-screen','#join-cancel'],
   ['#create-room-btn','#setup-screen','#setup-cancel']
  ]){
+  if(['#create-room-btn','#join-btn'].includes(button))await click('#online-btn');
   await click(button);
   assert(await visible(screen),button+' did not open '+screen);
+  if(screen==='#settings-dialog'){
+   assert(!await visible('#setup-screen'));
+   assert.equal(await js("document.querySelector('#settings-dialog').querySelectorAll('input,select,textarea').length"),0);
+  }
   await click(cancel);
+  assert(!await visible(screen));
   assert(await visible('#landing-screen'));
  }
+ await click('#settings-menu-btn');
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+ await wait("!document.querySelector('#settings-dialog').open");
  console.log('Menu buttons passed:',origin);
  if(process.argv.includes('--menu-only'))return;
  if(context){
@@ -146,7 +157,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
   }
   console.log('Profile passed: register, admin panel, logout, presets, 512 KB limit, WebP crop, PNG and system codecs');
  }
- await click('#create-room-btn');
+ await click('#online-btn');await click('#create-room-btn');
  assert(await js("['player-count','ai-count','hand-count','initial-ph','initial-atmosphere'].every(id=>!document.getElementById(id).value)"));
  assert(!await visible('#setup-abandon'));
  for(const field of ['#player-count','#ai-count','#hand-count']){
@@ -179,7 +190,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  await click('#start-game');await wait("document.body.dataset.view==='lobby'");
  const code=await js("document.querySelector('#room-code').textContent");
  await browser(origin,async guest=>{
-  await guest.click('#join-btn');await guest.type('#join-code',code);
+  await guest.click('#online-btn');await guest.click('#join-btn');await guest.type('#join-code',code);
   await guest.type('#join-name','访客');await guest.click('#join-submit');
   await guest.wait("document.body.dataset.view==='lobby'");
   if(context){
@@ -284,10 +295,10 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  // draws, and let the guest pass after their first 0.01 mol action.
  let won=false;
  for(let deal=0;deal<30&&!won;deal++){
-  await click('#create-room-btn');await type('#player-count','2');await type('#ai-count','0');await type('#hand-count','4');
+  await click('#online-btn');await click('#create-room-btn');await type('#player-count','2');await type('#ai-count','0');await type('#hand-count','4');
   await click('#start-game');await wait("document.body.dataset.view==='lobby'");
   const room=await js("document.querySelector('#room-code').textContent");
-  await guest.click('#join-btn');await guest.type('#join-code',room);await guest.click('#join-submit');
+  await guest.click('#online-btn');await guest.click('#join-btn');await guest.type('#join-code',room);await guest.click('#join-submit');
   await guest.wait("document.body.dataset.view==='lobby'");await guest.click('#ready');
   await click('#ready');await wait("!document.querySelector('#room-start').disabled");
   await click('#room-start');
@@ -335,7 +346,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  await guest.click('#last-turn-close');await guest.click('#restart');await guest.wait("document.body.dataset.view==='start'");
  await delay(350);
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
- await click('#create-room-btn');await click('#start-game');
+ await click('#online-btn');await click('#create-room-btn');await click('#start-game');
  await wait("document.body.dataset.view==='lobby'");
  await click('#leave');await wait("document.body.dataset.view==='start'");
  console.log('Online final passed: both clients retained result and exited independently; health and new room passed');
@@ -437,7 +448,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
     s.hands[0][0]=makeCard(kind);s.hands[0][1]=makeCard('Fe2+');
     return dispatch.call(this,s,a);
    };
-   q('#turn-atmosphere').value='inert';click('#confirm-env');click('#skip-motion');click('#hand .card');
+   q('#turn-atmosphere').value='inert';click('#confirm-env');click('#hand .card');
    if(q('#split-controls').offsetWidth||q('#play-card').disabled)throw Error(kind);
    click('#play-card');
    if(kind==='铀'){

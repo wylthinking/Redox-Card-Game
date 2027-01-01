@@ -1,18 +1,20 @@
-const preference=matchMedia('(prefers-reduced-motion: reduce)');
+import {cancelTableWave} from './wave.ts';
+import {motionLevel} from '../preferences.ts';
+export const lite=()=>motionLevel()==='lite';
 export const compact=matchMedia('(max-width:767px), (max-height:520px)');
-export const enabled=()=>!document.hidden&&!preference.matches&&document.body.dataset.view==='game'&&!paused;
-const running=new Map<Animation,{finish:()=>void;setPaused:(pause:boolean)=>void}>();
-let paused=false;
+export const enabled=()=>!document.hidden&&motionLevel()!=='off'&&document.body.dataset.view==='game';
+const running=new Map<Animation,()=>void>();
 const change=()=>document.dispatchEvent(new Event('labmotion'));
 export function skip(){
- for(const task of [...running.values()])task.finish();
+ cancelTableWave();
+ for(const finish of [...running.values()])finish();
  document.querySelectorAll('.fx-node').forEach(n=>n.remove());
 }
 export function guard(fn:()=>void){
  try{fn()}catch{skip()}
 }
 export function animate(node:HTMLElement,frames:Keyframe[],duration:number,delay=0,easing='ease-out',temporary=false){
- if(!enabled()||running.size>=(compact.matches?44:78)){
+ if(!enabled()||running.size>=(lite()?22:compact.matches?44:78)){
   if(temporary)node.remove();return;
  }
  // Delayed products must not appear before the corresponding reaction.
@@ -28,16 +30,9 @@ export function animate(node:HTMLElement,frames:Keyframe[],duration:number,delay
   if(temporary)node.remove();
   anim.cancel();
  }
- function setPaused(pause:boolean){
-  clearTimeout(timer);
-  if(pause){anim.pause();return}
-  if(anim.playState==='paused')anim.play();
-  const remaining=duration+delay-Number(anim.currentTime??0);
-  timer=window.setTimeout(finish,Math.max(0,remaining)+450);
- }
- running.set(anim,{finish,setPaused});
+ running.set(anim,finish);
  anim.onfinish=anim.oncancel=finish;
- setPaused(false);
+ timer=window.setTimeout(finish,duration+delay+450);
 }
 export type Point={x:number;y:number};
 export function center(r:DOMRect):Point{return {x:r.x+r.width/2,y:r.y+r.height/2}}
@@ -55,17 +50,9 @@ export function pulse(node:HTMLElement,delay=0){
  if(node)animate(node,[{scale:1},{scale:1.09},{scale:1}],160,delay);
 }
 export function initMotion(){
- const toggle=document.getElementById('motion-toggle');
- toggle.onclick=()=>{
-  paused=!paused;document.body.classList.toggle('still',paused);
-  toggle.textContent=paused?'恢复动效':'暂停动效';
-  guard(()=>{for(const task of running.values())task.setPaused(paused)});
-  change();
- };
- document.getElementById('skip-motion').onclick=skip;
- document.getElementById('skip-deal').onclick=skip;
- const update=()=>{skip();toggle.hidden=preference.matches;document.getElementById('skip-motion').hidden=preference.matches;change()};
- preference.onchange=update;document.addEventListener('visibilitychange',update);
+ const update=()=>{skip();change()};
+ document.addEventListener('motionlevel',update);
+ document.addEventListener('visibilitychange',update);
  window.addEventListener('pagehide',skip);window.addEventListener('resize',skip);
  update();
 }

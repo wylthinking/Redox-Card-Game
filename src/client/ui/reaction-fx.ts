@@ -2,7 +2,7 @@ import type {Layout} from './card-fx.ts';
 import type {RecordEvent} from '../../shared/types.ts';
 import {pretty} from '../hand-view.ts';
 import {SPECIES_DB} from '../../shared/chem-data.ts';
-import {center,compact,shift,animate,effect,fly,pulse,type Point} from './motion.ts';
+import {center,lite,compact,shift,animate,effect,fly,pulse,type Point} from './motion.ts';
 
 const byId=(id:string)=>document.getElementById(id);
 const pool=()=>center(byId('solution-cards').getBoundingClientRect());
@@ -14,13 +14,13 @@ function glow(point:Point,tone:string,delay:number){
  fly(effect('glow '+tone,point),[{scale:.25,opacity:0},{scale:1,opacity:.94},{scale:1.55,opacity:0}],200,delay);
 }
 function scatter(old:Layout,kind:string){
- const blast=kind==='加钠'||kind==='通氟'||kind==='王炸';
+ const blast=kind==='加钠'||kind==='通氟';
  const zone=({蒸馏:'solution-cards',过滤:'solid-cards',洗气:'gas-cards',爆仓:'solution-cards'})[kind];
  const mid={x:innerWidth/2,y:innerHeight/2};
  const distance=Math.hypot(innerWidth,innerHeight);
  if(blast){
   const tone=kind==='通氟'?'fluorine':'sodium';
-  for(const delay of [0,125])fly(effect('wave '+(kind==='王炸'&&delay?'fluorine':tone),mid),[
+  for(const delay of [0,125])fly(effect('wave '+tone,mid),[
    {scale:.12,opacity:0},{scale:1,opacity:1,offset:.12},{scale:distance/100,opacity:0}
   ],680,delay);
   if(tone==='fluorine')fly(effect('cold-flash',mid),[{opacity:0},{opacity:.4},{opacity:0}],310);
@@ -70,11 +70,17 @@ function reaction(record:RecordEvent,old:Layout,next:Layout,start:Point,delay:nu
   pulse(next.zones.get(f),t+590);
  }
 }
-export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,origin?:DOMRect){
+export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,origin?:DOMRect,sweeping=false){
  const play=records.find(r=>r.type==='play'),utility=records.find(r=>r.type==='utility'&&r.playedCard&&(!r.bomb||r.bomb.kind==='clear'))?.playedCard;
  const start=origin?center(origin):pool();
  const chain=records.filter(r=>r.oxHalf&&r.redHalf);
  const end=play?(at(next,play.playedCard)??pool()):start;
+ if(lite()){
+  const burst=records.some(r=>r.type==='burst');
+  if(play||utility||chain.length||burst)glow(end,burst?'burst':'',0);
+  if(utility==='逆转')pulse(byId('direction-label'));
+  return;
+ }
  if(play){
   const target=shift(end.x-start.x,end.y-start.y);
   fly(effect('play-ghost',start,pretty(play.playedCard)),[
@@ -83,7 +89,7 @@ export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,ori
  }
  chain.slice(0,compact.matches?2:5).forEach((r,i)=>reaction(r,old,next,end,(play?300:0)+i*235));
  const burst=records.some(r=>r.type==='burst');
- const blast=utility==='通氟'||utility==='加钠'||utility==='王炸';
+ const blast=utility==='通氟'||utility==='加钠';
  if(utility==='逆转'){
   animate(byId('direction-label'),[{transform:'rotate(0)'},{transform:'rotate(360deg)'}],460);
   pulse(document.querySelector('.seat.active'));
@@ -91,10 +97,12 @@ export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,ori
   fly(effect('orbit',pool(),'铀 · 5 回合'),[{scale:.65,opacity:0},{scale:1,opacity:1},{scale:1.2,opacity:0}],950);
  }else if(blast||records.some(r=>r.utility&&r.consumed))scatter(old,utility);
  if(burst){
-  scatter(old,'爆仓');glow(pool(),'burst',0);
+  if(!sweeping)scatter(old,'爆仓');
+  glow(pool(),'burst',0);
   animate(document.querySelector('.solution-panel'),[{boxShadow:'inset 0 0 70px #df453680'},{boxShadow:'none'}],850);
   animate(byId('meter-fill'),[{width:'100%',background:'#d63f38'},{width:'0%',background:'#d63f38'}],620);
  }
+ if(sweeping)return;
  for(const [f,node] of next.zones){
   const prior=old.zones.get(f);
   if(blast){

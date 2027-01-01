@@ -1,4 +1,4 @@
-import {compact,enabled,skip} from './ui/motion.ts';
+import {compact,lite,enabled,skip} from './ui/motion.ts';
 type Body={key:string;node:HTMLElement;x:number;y:number;vx:number;vy:number;w:number;h:number};
 const box=document.getElementById('solution-cards');
 let density=1;
@@ -29,7 +29,7 @@ function paint(){
  for(const b of bodies)b.node.style.transform='translate3d('+pixel(b.x-b.w/2)+'px,'+pixel(b.y-b.h/2)+'px,0)';
 }
 function staticPool(){
- resetPool();skip();box.classList.remove('frozen');box.dataset.motion='static';
+ resetPool();skip();box.dataset.motion='static';
  box.querySelectorAll<HTMLElement>('.species-pill').forEach(n=>n.style.removeProperty('transform'));
 }
 function tick(now:number){
@@ -37,7 +37,7 @@ function tick(now:number){
 }
 function advance(now:number){
  if(!enabled()||!box.isConnected)return;
- if(!last||!compact.matches||now-last>=30){
+ if(!last||now-last>=(lite()?50:compact.matches?30:0)){
   const elapsed=last?Math.min(48,now-last):0;last=now;
   const steps=Math.max(1,Math.min(3,Math.ceil(elapsed/16.67)));
   for(let i=0;i<steps;i++)integrate(elapsed/steps/1000);
@@ -62,7 +62,7 @@ function measurePool(){
  const maxW=Math.max(1,...sizes.map(b=>b.w)),maxH=Math.max(1,...sizes.map(b=>b.h));
  const cols=Math.floor(w/maxW),rows=Math.floor(h/maxH);
  const reason=!enabled()?'paused':!nodes.length?'empty':area>w*h*.6?'dense':cols*rows<nodes.length?'space':'moving';
- box.classList.remove('frozen');box.dataset.motion=reason;
+ box.dataset.motion=reason;
  if(reason!=='moving'){
   nodes.forEach(n=>n.style.removeProperty('transform'));
   if(!nodes.length)bodies=[];
@@ -82,8 +82,4 @@ function measurePool(){
 const resize=()=>{clearTimeout(resizeTimer);resizeTimer=window.setTimeout(layoutPool,150)};
 new ResizeObserver(resize).observe(box);
 window.addEventListener('resize',resize);
-document.addEventListener('labmotion',()=>{
- if(!document.hidden&&document.body.classList.contains('still')&&box.dataset.motion==='moving'){
-  cancelAnimationFrame(frame);box.dataset.motion='paused';box.classList.add('frozen');
- }else layoutPool();
-});
+document.addEventListener('labmotion',layoutPool);

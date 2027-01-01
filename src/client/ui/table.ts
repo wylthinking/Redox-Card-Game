@@ -124,6 +124,7 @@ function openSinglePlayerSetup(createRoom=false){
  refreshSetup.forEach(sync=>sync());updateDealHint();
  roomMode=createRoom===true;$('#host-field').hidden=!roomMode||!!account;$('#setup-error').textContent='';
  const inGame=state!==null;
+ $('#setup-motion').hidden=!inGame;
  setupOrigin=inGame?'game':'start';
  $('#setup-eyebrow').textContent=inGame?'NEW GAME　/　CURRENT GAME PRESERVED':'SINGLE PLAYER PARTY　/　GAME SETUP';
  $('#setup-title').textContent=inGame?'新一局设置':'建立实验室牌局';
@@ -507,9 +508,13 @@ function onDisconnect(){
 
 initMotion();fillSetup();
 $('#single-player-btn').onclick=()=>openSinglePlayerSetup();
-$('#create-room-btn').onclick=()=>openSinglePlayerSetup(true);
-$('#settings-menu-btn').onclick=()=>openSinglePlayerSetup();
-$('#join-btn').onclick=()=>{hide('landing-screen');document.body.dataset.view='join';hide('join-screen',false)};
+const onlineDialog=document.querySelector<HTMLDialogElement>('#online-dialog');
+$('#online-btn').onclick=()=>onlineDialog.showModal();
+$('#credits-btn').onclick=()=>document.querySelector<HTMLDialogElement>('#credits-dialog').showModal();
+$('#create-room-btn').onclick=()=>{onlineDialog.close();openSinglePlayerSetup(true)};
+const settingsDialog=document.querySelector<HTMLDialogElement>('#settings-dialog');
+$('#settings-menu-btn').onclick=()=>settingsDialog.showModal();
+$('#join-btn').onclick=()=>{onlineDialog.close();hide('landing-screen');document.body.dataset.view='join';hide('join-screen',false)};
 $('#join-submit').onclick=()=>enterRoom();
 $('#join-cancel').onclick=showMainMenu;
 $('#room-start').onclick=()=>online.send('start').catch(errorNotice);

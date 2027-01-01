@@ -1,3 +1,4 @@
+import {motionLevel} from './preferences.ts';
 // The text box remains the form value. The cylinder only ever owns six neighbours.
 export function numberWheel(field:HTMLInputElement,fallback:()=>number){
  const digit=field.hasAttribute('data-digit'),unit=1;
@@ -44,7 +45,7 @@ export function numberWheel(field:HTMLInputElement,fallback:()=>number){
  }
  function settle(){
   cancelAnimationFrame(frame);
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches)velocity=0;
+  if(motionLevel()!=='full')velocity=0;
   let previous=performance.now();
   function tick(now:number){
    const dt=Math.max(1,Math.min(32,now-previous));previous=now;

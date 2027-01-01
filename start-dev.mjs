@@ -1,36 +1,10 @@
 // Windows one-click development launcher. Keep both npm trees in this console.
 import {spawn, spawnSync} from 'node:child_process';
-import {once} from 'node:events';
-import {createServer} from 'node:net';
 import {createInterface} from 'node:readline';
 
 const children = new Set();
 const env = {...process.env, HOST: 'localhost', NO_COLOR: '1'};
 delete env.FORCE_COLOR;
-
-// localhost can resolve to either family, even when Vite listens on IPv4 only.
-async function available(port) {
-  for (const host of ['127.0.0.1', '::1']) {
-    const probe = createServer().listen(port, host);
-    try {
-      await once(probe, 'listening');
-    } catch (error) {
-      if (['EADDRINUSE', 'EACCES'].includes(error.code)) return false;
-      if (host === '::1' && ['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code)) continue;
-      throw error;
-    }
-    await new Promise(resolve => probe.close(resolve));
-  }
-  return true;
-}
-
-async function selectPort(first, last) {
-  for (let port = first; port <= last; port++) {
-    if (await available(port)) return port;
-    console.log('端口 ' + port + ' 不可用，尝试下一个。');
-  }
-  throw Error(first + '–' + last + ' 没有空闲端口，请关闭不再使用的服务。');
-}
 
 let fail;
 const stopped = new Promise((_, reject) => { fail = reject; });
@@ -81,14 +55,13 @@ async function health(url) {
 }
 
 async function start() {
-  env.PORT = String(await selectPort(3000, 3002));
-  // Use the actual bound port even if 3000 was taken between probe and bind.
+  // The backend binds 3000, 3001, 3002 or a spare port. Proxy only the actual listener.
+  env.PORT = '3000';
   const api = await run('后端', 'npm run server', /REDOX Lab: http:\/\/localhost:(\d+)/);
   const endpoint = 'http://localhost:' + api + '/api/health';
   await health(endpoint);
   env.REDOX_API_PORT = env.PORT = String(api);
-  const port = await selectPort(5173, 5199);
-  const actual = await run('前端', 'npm run dev -- --host 127.0.0.1 --port ' + port + ' --strictPort',
+  const actual = await run('前端', 'npm run dev -- --host 127.0.0.1 --strictPort',
     /Local:\s+http:\/\/127\.0\.0\.1:(\d+)/);
   const url = 'http://localhost:' + actual;
   const html = await (await request(url)).text();

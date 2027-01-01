@@ -4,7 +4,7 @@
 
 **使用方式**　把本文件和用户这一轮的需求一起交给新对话。你负责把创意、截图或报错转成一份能直接交给本地 Codex 的中文任务书。用户若只要提示词，就给可复制的完整正文。用户若只要审计，就明确只读。没有实际读文件或跑测试时，别声称已验证。下文是交接时的基线，后续以用户最新决定和工作区实况为准。
 
-**项目**　`D:\Projects\Redox Card Game Main`。一款以氧化还原为核心的中文派对牌桌游戏，支持 2–12 人本地轮流操作、AI、联机房间和游客。玩家投放物种、触发连锁、赚取额度，争取先清空手牌。配平、学习面板和终局 CSV 也用于复盘。保持浅色半透明实验室风格、清晰上下标、触摸与窄屏可用。化学是游戏模型，有近似与未覆盖情形。
+**项目**　`D:\Projects\Redox Card Game Main`。一款以氧化还原为核心的中文派对牌桌游戏，支持 2–12 人本地轮流操作、AI、联机房间和游客。玩家投放物种、触发连锁、赚取额度，争取先清空手牌。配平、学习面板和终局 CSV 也用于复盘。保持全局明暗两套半透明实验室风格、清晰上下标、触摸与窄屏可用。化学是游戏模型，有近似与未覆盖情形。
 
 ## 给 Codex 写任务时
 
@@ -35,7 +35,8 @@
 |---|---|
 | 页面、设置、出牌、AI 节奏、终局 | `index.html`、`style.css` → `src/client/main.ts` → `src/client/ui/table.ts` 的 `initializeTable`、`submit`、`runAI`、`renderOnlineGame`、`scheduleWinner` |
 | 手牌、滚轮、浮窗 | `src/client/hand-view.ts` 的 `pretty/handGroups`，`number-wheel.ts`，`panels.ts` 的可行操作/信息和记录，`ui/card-study.ts` 的单张出牌/学习，`records.ts` 下载 CSV |
-| 飞牌、冲击波、溶液漂浮 | `src/client/ui/{motion,card-fx,reaction-fx}.ts`、`src/client/solution-motion.ts`。只读局面，暂停、跳过、后台、减少动态效果、密集静态布局均不影响结算 |
+| 开始页、全局偏好 | `src/client/{preferences,start-scene,scene-physics}.ts`。明暗、静音占位与完整 / 精简 / 关闭存于 `redox.appearance.v1`。系统偏好只设置首次默认值，手动优先。单机返回设置可切档后取消，联机在开始页选档 |
+| 飞牌、冲击波、溶液漂浮 | `src/client/ui/{motion,card-fx,reaction-fx}.ts`、`src/client/solution-motion.ts`。只读局面，后台、动画档位、密集静态布局均不影响结算 |
 | 物种与配平 | `src/shared/chem-data.ts` 定义物种、通项、特殊转换。看 `formula.ts` 的 `balanceHalf/validateCombined` 和 `half-reactions.ts` 的 `HALF_TRANSITIONS/directedHalf/combineHalfReactions` |
 | 规则与统计 | `src/shared/engine.ts` 管发牌、三区、连锁、功能牌、回合、AI 与 `availableActions`。`bomb.ts` 管成对校验、抵挡资格和铀变价，`records.ts` 管半反应文本及 `recordsCSV` |
 | 联机与协议 | `src/shared/types.ts` 定义 `GameState/PublicState/EngineIntent/ActionPayload/RoomView` 等，`protocol.ts` 做运行时校验。`src/client/transport.ts` 管本地分发、POST、SSE 与重连。`src/server/{server,rooms,sse,types}.ts` 管 HTTP、房间、推送和私有类型 |
@@ -44,6 +45,8 @@
 **动作链**　单机从 `submit → LocalTransport.dispatch → dispatchIntent`，克隆后结算并替换状态。联机发 `ClientIntent + revision`，由 `rooms.ts` 的 `action → apply → dispatchIntent → publish → snapshot` 校验和广播。客户端按 SSE 快照渲染，禁止本地再结算。线上用 `cardId`，服务端按本人手牌映射内部索引。动作包括 `env/playCard/utility/uraniumChoice/endTurn/bomb/block/accept-draw`。注意 `pendingDefense.player` 可与 `currentPlayer` 不同，待选期间只接受对应决定。
 
 ## 核心规则不可破坏清单
+
+- **动画反应必须复用共享半反应配对与守恒校验，不得自建第二套反应表**。开始页按碰撞双方索引 `REDOX_REACTIONS`（生成时调用 `validateCombined`），用 `stableForm` 处理形态，不跑牌局连锁。固定空气，开场及此后每 5 秒从白名单重新随机抽取 10 张物种牌（允许重复），左右各投 5 张。换批前旧牌滑出屏幕，不按寿命删牌。开始页与牌桌在 `src/client/ui/wave.ts` 共用王炸对撞和波前判定。极酸向上、极碱向下，局内仅冲刷反应区的可见副本。背景王炸清场后停 4 秒，不写牌局、CSV 或 SSE。
 
 - **开局**　设置初始空白，输入中不强制截断。留空提交按 4 人、其余 AI、5 张、极酸、空气。AI 数 0 到总人数减一。起手 4 至 `min(25,floor(200/人数))`，8 人各 25 张余 0，12 人各 16 张余 8。前后端校验，不得少发。局内取消设置回原局，确认新局才重置。
 - **库存与显示**　200 张通项牌含元素 60、化合物 100、功能 40。牌顶 `pop`，抽时按模板白名单随机坍缩，空库先洗回弃牌。可反哺产物按每步生成量 `ceil` 入底，封顶 200。显示实际 `deck.length/deckCount`。手牌按式、物态、电荷视觉叠放，保留每张 ID、mol 和真实张数，功能牌与铀效果牌单列，不露模板名。场上同区同式同态才合并 mol。
@@ -65,7 +68,7 @@
 
 ## 启动与验收
 
-在 PowerShell 执行 `Set-Location -LiteralPath 'D:\Projects\Redox Card Game Main'`。双击 `start.bat` 自动补依赖，`start-dev.mjs` 拉起 `npm run server` 和 `npm run dev`。后端 3000–3002，Vite 5173–5199，地址以终端为准。检查两端 `/api/health` 返回 `{"ok":true}`，浏览器打开前端。Ctrl+C 后如有提示按 Y。手动双终端先启动后端，多个实例时给 Vite 指定实际 `REDOX_API_PORT`。
+在 PowerShell 执行 `Set-Location -LiteralPath 'D:\Projects\Redox Card Game Main'`。双击 `start.bat` 自动补依赖，`start-dev.mjs` 拉起 `npm run server` 和 `npm run dev`。后端优先 3000–3002，Vite 优先 5173–5199，整段不可用时 Vite 从 15173 等备用端口中选择。两端实际地址以终端为准。检查两端 `/api/health` 返回 `{"ok":true}`，浏览器打开前端。Ctrl+C 后如有提示按 Y。手动双终端先启动后端，多个实例时给 Vite 指定实际 `REDOX_API_PORT`。
 
 | 变更范围 | 建议验收 |
 |---|---|
@@ -76,9 +79,9 @@
 
 ## 当前状态、风险与候选待办
 
-**版本锚点**　交接时本地 `main` 与本地记录的 `origin/main` 同为 `beedcd2`（提交说明 beta-0.1.0）。旧版分支 `backup/pre-vite-b6697a8` 位于 `b6697a8`。本机另有 `D:\Projects\Redox-Migration-b6697a8-1798774570728`，含 `00-playable` 至 `05-final` 六个目录，非最新工作区。需要比较旧版可用 `git worktree add --detach ../redox-before-vite backup/pre-vite-b6697a8`，不要重置当前目录。
+**版本锚点**　交接时本地 `main` 与本地记录的 `origin/main` 同为 `d31a3cd`（提交说明 beta-0.1.1）。旧版分支 `backup/pre-vite-b6697a8` 位于 `b6697a8`。本机另有 `D:\Projects\Redox-Migration-b6697a8-1798774570728`，含 `00-playable` 至 `05-final` 六个目录，非最新工作区。需要比较旧版可用 `git worktree add --detach ../redox-before-vite backup/pre-vite-b6697a8`，不要重置当前目录。
 
-**最近变更风险**　交接时新版 `start.bat`、`startup-test.mjs`、README 尚未提交，`start-dev.mjs`、`check.bat` 和本文件仅在本地。新克隆未必有一键双进程启动。先看 `git status -sb` 和未跟踪文件，不能只看 HEAD。启动器解析 Node 和 Vite 就绪日志，升级工具或改日志时验证端口选择与代理。`npm run server` 复用已有 `dist/client`，`npm start` 重新构建再用 Node 单端口托管。改共享代码后重启后端，避免 Vite 热更新后两端规则不同。
+**最近变更风险**　一键启动已包含在 beta-0.1.1，Windows 整段端口保留的回退修复在此之后。前端选端口逻辑在 `vite.config.ts`，后端在 `src/server/server.ts`。先看 `git status -sb` 和未跟踪文件，不能只看 HEAD。启动器解析 Node 和 Vite 就绪日志，升级工具或改日志时验证端口选择与代理。`npm run server` 复用已有 `dist/client`，`npm start` 重新构建再用 Node 单端口托管。改共享代码后重启后端，避免 Vite 热更新后两端规则不同。
 
 以下只在用户选择相应方向时立项。优先级是建议，未授权改规则。
 
