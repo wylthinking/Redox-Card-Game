@@ -9,10 +9,7 @@ export function initStartScene(){
  const clear=document.querySelector<HTMLButtonElement>('#clear-scene');
  let finishWave:(()=>void)|undefined;
  const world=new ScenePhysics();
- const nodes=world.bodies.map(()=>{
-  const el=document.createElement('div');
-  el.hidden=true;layer.append(el);return el;
- });
+ const nodes:HTMLDivElement[]=[];
  const flashes=Array.from({length:6},()=>{
   const el=document.createElement('i');el.className='spark';layer.append(el);return el;
  });
@@ -23,6 +20,10 @@ export function initStartScene(){
   spark.animate?.([{scale:.2,opacity:1},{scale:1.55,opacity:0}],380);
  };
  function paint(){
+  while(nodes.length<world.bodies.length){
+   const el=document.createElement('div');
+   el.hidden=true;layer.append(el);nodes.push(el);
+  }
   for(let i=0;i<nodes.length;i++){
    const el=nodes[i],p=world.bodies[i];
    if(el.hidden===p.active)el.hidden=!p.active;

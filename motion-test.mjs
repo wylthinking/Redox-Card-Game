@@ -328,34 +328,38 @@ await click('#theme-btn');await click('#sound-btn');
  const result=await js(`(async()=>{
   const {ScenePhysics,collisionPair}=await import('/src/client/scene-physics.ts');
   const w=new ScenePhysics();w.resize(900,600);
-  const advance=n=>{for(let i=0;i<n;i++)w.step()};
   const active=()=>w.bodies.filter(p=>p.active);
-  const batches=new Set();
-  // Verify the draw before any collisions can turn the new cards into products.
-  const checkBatch=()=>{
-   const batch=active();
-   batches.add(batch.map(p=>p.formula).join(','));
-   return batch.length===10&&batch.filter(p=>p.x<0&&p.vx>3000).length===5&&
-    batch.filter(p=>p.x>w.width&&p.vx< -3000).length===5;
+  // Keep the cadence test independent of random reactions and verify that the
+  // same first particle survives two 5 s boundaries and a pool expansion.
+  const spawn=w.spawn.bind(w),throws=[];
+  let tick=0;
+  w.spawn=(formula,x,y,vx,vy)=>{
+   throws.push({formula,x,y,vx,tick});
+   return spawn('Na+',x,y,vx,vy);
   };
-  w.step();
-  const opening=checkBatch();
-  advance(120*5-2);
-  let periodic=true;
-  for(let i=0;i<12;i++){
-   if(active().some(p=>p.vx!==0))periodic=false;
-   w.step();
-   if(!checkBatch())periodic=false;
-   advance(120*5-1);
-  }
-  const fresh=batches.size===13;
-  w.clear();
-  w.spawn('Na+',320,300,30,0);w.spawn('Na+',650,300,-30,0);
-  advance(120*5-1);
-  const persistent=active().length===2&&active().every(p=>p.formula==='Na+');
-  w.step();
-  const replaced=checkBatch();
-  w.clear();
+  const survivor=spawn('Na+',340,240,30,0);
+  for(;tick<120*15;tick++)w.step();
+  const periodic=throws.length===30&&throws.every((p,i)=>p.tick===i*60);
+  const persistent=active().length===31&&survivor.active&&survivor.formula==='Na+';
+  const varied=new Set(throws.map(p=>p.formula)).size>1&&new Set(throws.map(p=>p.y)).size>10;
+  const fromEdges=throws.every(p=>p.x<0&&p.vx>0||p.x>w.width&&p.vx<0);
+  w.spawn=spawn;
+  w.clear();w.resize(860,1050);
+  // 80 adjacent cards out of 100 fill exactly 80% of this viewport.
+  for(let i=0;i<80;i++)spawn('Na+',w.w*(i%10+.5),w.h*(Math.floor(i/10)+.5),0,0);
+  const edge=w.bodies[79];
+  const exact=w.coverage()===.8;
+  edge.x-=w.w;
+  const overlap=w.coverage()===.79;
+  edge.x=w.width;
+  const clipped=w.coverage()===.795;
+  edge.x=9.5*w.w;
+  for(let i=0;i<600;i++)w.step();
+  const stopped=active().length===80;
+  w.resize(1720,1050);w.step();
+  const resumed=active().length===81;
+  w.clear();w.resize(900,600);
+  const advance=n=>{for(let i=0;i<n;i++)w.integrate()};
   const find=f=>w.bodies.find(p=>p.active&&p.formula===f);
   w.spawn('SO2',321,350,28,0);w.spawn('Cl2',579,350,-28,0);
   advance(150);
@@ -372,10 +376,10 @@ await click('#theme-btn');await click('#sound-btn');
   w.clear();w.spawn('Ag+',460,300,0,0);w.spawn('O2^2-',400,300,0,0);advance(150);
   const phases=find('Ag')?.y>540&&find('O2')?.y<60;
   w.clear();w.env.ph='base';
-  return {persistent,periodic,fresh,opening,replaced,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
+  return {persistent,periodic,varied,fromEdges,exact,overlap,clipped,stopped,resumed,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
    !!collisionPair('base','Fe(OH)2','CrO4^2-')};
  })()`);
  assert(Object.values(result).every(Boolean),JSON.stringify(result));
  await send('Emulation.clearDeviceMetricsOverride');
- console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 12 fresh batches of 10 in 60s (5 per side), directional sweeps, bomb contact and 4s clear, gas/solid products and collisions');
+ console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 30 staggered throws in 15s, area union and 80% cutoff/resume, directional sweeps, bomb contact and 4s clear, gas/solid products and collisions');
 }
