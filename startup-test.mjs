@@ -46,6 +46,13 @@ async function verifyDev(port,env){
     if(url)resolve(url[0]);
    });
   });
+  await verifyProxy(base,port);
+ }finally{
+  clearTimeout(timer);
+  await stop(child,exit);
+ }
+}
+async function verifyProxy(base,port){
   const html=await (await fetch(base)).text();
   assert(html.includes('/src/client/main.ts')&&html.includes('/@vite/client'));
   for(const path of ['@vite/client','src/client/main.ts']){
@@ -71,15 +78,12 @@ async function verifyDev(port,env){
   assert.equal(JSON.parse(frame.split('data: ')[1]).phase,'lobby');
   await reader.cancel();
   console.log('npm run dev passed on '+base+' → '+port+' via POST + SSE');
- }finally{
-  clearTimeout(timer);
-  await stop(child,exit);
- }
 }
 async function verify(launcher,first){
  const env={...process.env,REDOX_DATA_DIR:dir,REDOX_LAUNCH:join(root,'start.bat')};
  for(const key of ['ADMIN_PASSWORD','ADMIN_USERNAME','HOST','PORT'])delete env[key];
  const batch=launcher.startsWith('call ');
+ if(batch)Object.assign(env,{REDOX_NO_OPEN:'1',REDOX_API_PORT:'3000',REDOX_TEST_VITE_CACHE:join(dir,'batch-cache')});
  const child=spawn(launcher,[],{env,cwd:batch?dir:root,shell:true,windowsHide:true,
   detached:!windows,stdio:['ignore','pipe','pipe']});
  const exit=once(child,'exit');
@@ -92,7 +96,7 @@ async function verify(launcher,first){
    child.stdout.setEncoding('utf8').on('data',part=>{
     output+=part;
     const match=output.match(/REDOX Lab: (http:\/\/localhost:\d+)\s/);
-    if(match)resolve(match[1]);
+    if(match&&(!batch||/前端就绪 http:\/\/localhost:\d+\s/.test(output)))resolve(match[1]);
    });
   });
   const port=Number(new URL(origin).port);
@@ -112,6 +116,12 @@ async function verify(launcher,first){
    assert(js.headers.get('content-type').startsWith('text/javascript'));
    await js.text();
   }
+  if(batch){
+   const front=output.match(/前端就绪 (http:\/\/localhost:(\d+))\s/);
+   assert(Number(front[2])>5173);
+   assert(output.includes('后端就绪 '+origin+'/api/health'));
+   await verifyProxy(front[1]+'/',port);
+  }
   if(launcher==='npm run server')await verifyDev(port,env);
   console.log(launcher+' passed on '+origin+' with '+held.length+' reserved ports');
  }finally{
@@ -122,6 +132,8 @@ async function verify(launcher,first){
 try{
  await occupy(3000);
  await verify('npm start',true);
+ if(windows)await occupy(5173);
+ if(windows)await verify('call "%REDOX_LAUNCH%"',false);
  await occupy(3001);
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);
  await verify('node server.js',false);

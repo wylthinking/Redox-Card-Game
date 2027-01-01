@@ -1,0 +1,91 @@
+# 《氧化还原牌》交接卡｜给负责写提示词的新 AI
+
+涉及玩法时，配合 [RULES.md](RULES.md) 查阅。第 6–7 节讲功能牌与王炸，第 8 节给出可复算的验收样例，第 10 节列出待定边界。调整牌库或电势后应同步核对附录 A、B。
+
+**使用方式**　把本文件和用户这一轮的需求一起交给新对话。你负责把创意、截图或报错转成一份能直接交给本地 Codex 的中文任务书。用户若只要提示词，就给可复制的完整正文。用户若只要审计，就明确只读。没有实际读文件或跑测试时，别声称已验证。下文是交接时的基线，后续以用户最新决定和工作区实况为准。
+
+**项目**　`D:\Projects\Redox Card Game Main`。一款以氧化还原为核心的中文派对牌桌游戏，支持 2–12 人本地轮流操作、AI、联机房间和游客。玩家投放物种、触发连锁、赚取额度，争取先清空手牌。配平、学习面板和终局 CSV 也用于复盘。保持浅色半透明实验室风格、清晰上下标、触摸与窄屏可用。化学是游戏模型，有近似与未覆盖情形。
+
+## 给 Codex 写任务时
+
+1. 开头用一句 `/goal` 锁定本轮目标和路径。区分“用户要的结果”“现有行为”“建议方案”。只改本轮相关模块。若用户没指定实现，优先复用下表里的入口。默认不提交、不推送。
+2. 每个问题写出触发条件、当前表现、预期状态、禁止副作用。给可重现数值、页面入口或两席位场景，要求补断言。不要把猜测当根因，也不要把文末待办全塞进下一轮。
+3. 规则变更同时考虑单机、服务端、AI、学习、日志与 CSV。纯 UI 任务只验证相关规则不回归。协议变更写清请求、快照、旧版本拒绝和隐私。多端差异要说明。
+4. 结尾列相应验收命令、人工观测点和交付格式。要求真实跑过，报告文件/函数、结果与未验证处。涉及规则取舍时先指出冲突，别替用户发明新惩罚或胜利条件。
+
+**可直接改写的示例**（假设收到选牌错误的反馈，仅作示范）
+
+```text
+/goal 在 D:\Projects\Redox Card Game Main 只修【手牌叠放后选错单张】。先复现，再直接改工作区并自测。保持现有 TS、Vite、Node 和规则。
+
+【复现与预期】
+1. 构造两张同形态 Fe2+，分别 0.60 和 0.40 mol，空场极酸、稀有气体，额度 1.00。手牌显示一摞 1.00 mol，实际为两张。
+2. 点开选第二张，输入 0.37。只扣该 ID，剩余分别为 0.60、0.03，溶液 0.37，额度 0.63，实际张数仍为 2。单张输入 0.41 必须拒绝。
+3. 核对 handGroups、openCardModal、playHuman 和联机 cardId。只修实测偏差。禁止用整摞总量校验、按公式扣第一张、覆盖对手手牌或复制引擎。
+
+【验收】
+补可重复断言。运行 npm run check、npm run self-test、npm run test:browser、npm run test:online。验证桌面及 360px 窄屏、重连后仍按 ID 结算、对手只收到张数。输出改动函数、实测结果和仍有限制。不要提交或推送。
+```
+
+## 先定位，按需读文件
+
+原生 DOM + TypeScript 5.9 + Vite 8，Node.js 24 LTS + tsx 4，ESM。仅有开发依赖，另含 `@types/node`。默认沿用现有工具，不引入框架、第二套引擎或常驻基础设施。离子风暴是独立参考项目，按需参考交互，不跨仓 import 或复制后端。根目录 `game.js`、`engine.js`、`chem-data.js`、`transport.js` 是兼容入口。不要修改 `dist/` 产物。
+
+| 需求 | 最小阅读范围与关键函数 |
+|---|---|
+| 页面、设置、出牌、AI 节奏、终局 | `index.html`、`style.css` → `src/client/main.ts` → `src/client/ui/table.ts` 的 `initializeTable`、`submit`、`runAI`、`renderOnlineGame`、`scheduleWinner` |
+| 手牌、滚轮、浮窗 | `src/client/hand-view.ts` 的 `pretty/handGroups`，`number-wheel.ts`，`panels.ts` 的可行操作/信息和记录，`ui/card-study.ts` 的单张出牌/学习，`records.ts` 下载 CSV |
+| 飞牌、冲击波、溶液漂浮 | `src/client/ui/{motion,card-fx,reaction-fx}.ts`、`src/client/solution-motion.ts`。只读局面，暂停、跳过、后台、减少动态效果、密集静态布局均不影响结算 |
+| 物种与配平 | `src/shared/chem-data.ts` 定义物种、通项、特殊转换。看 `formula.ts` 的 `balanceHalf/validateCombined` 和 `half-reactions.ts` 的 `HALF_TRANSITIONS/directedHalf/combineHalfReactions` |
+| 规则与统计 | `src/shared/engine.ts` 管发牌、三区、连锁、功能牌、回合、AI 与 `availableActions`。`bomb.ts` 管成对校验、抵挡资格和铀变价，`records.ts` 管半反应文本及 `recordsCSV` |
+| 联机与协议 | `src/shared/types.ts` 定义 `GameState/PublicState/EngineIntent/ActionPayload/RoomView` 等，`protocol.ts` 做运行时校验。`src/client/transport.ts` 管本地分发、POST、SSE 与重连。`src/server/{server,rooms,sse,types}.ts` 管 HTTP、房间、推送和私有类型 |
+| 身份与头像 | `src/client/accounts-ui.ts`、`src/server/{accounts,avatar}.ts`。接口见 README，房间时序见 MULTIPLAYER-PLAN.md，化学例子见 CHEM-AUDIT.md |
+
+**动作链**　单机从 `submit → LocalTransport.dispatch → dispatchIntent`，克隆后结算并替换状态。联机发 `ClientIntent + revision`，由 `rooms.ts` 的 `action → apply → dispatchIntent → publish → snapshot` 校验和广播。客户端按 SSE 快照渲染，禁止本地再结算。线上用 `cardId`，服务端按本人手牌映射内部索引。动作包括 `env/playCard/utility/uraniumChoice/endTurn/bomb/block/accept-draw`。注意 `pendingDefense.player` 可与 `currentPlayer` 不同，待选期间只接受对应决定。
+
+## 核心规则不可破坏清单
+
+- **开局**　设置初始空白，输入中不强制截断。留空提交按 4 人、其余 AI、5 张、极酸、空气。AI 数 0 到总人数减一。起手 4 至 `min(25,floor(200/人数))`，8 人各 25 张余 0，12 人各 16 张余 8。前后端校验，不得少发。局内取消设置回原局，确认新局才重置。
+- **库存与显示**　200 张通项牌含元素 60、化合物 100、功能 40。牌顶 `pop`，抽时按模板白名单随机坍缩，空库先洗回弃牌。可反哺产物按每步生成量 `ceil` 入底，封顶 200。显示实际 `deck.length/deckCount`。手牌按式、物态、电荷视觉叠放，保留每张 ID、mol 和真实张数，功能牌与铀效果牌单列，不露模板名。场上同区同式同态才合并 mol。
+- **回合**　每回合基础 1.00 mol，免费确认一次 pH 0/14 与空气/稀有气体，可维持。真人弹窗，AI 选环境。可按 0.01 mol 拆分，不超过单张余量或额度，`round2(x)=Math.round(x*100)/100`。方向 ±1 环形推进。单机与服务端各自按 `nextAIIntent` 约 1 秒一步，保留 20 步保护、关键计量候选剪枝，别在界面一次跑完整个 `aiTakeTurn`。
+- **配平**　基线为 84 个物种记录、16 组白名单共 48 种可抽物种。酸/碱分别 35/33 条半反应，自动组合 545/479 条总反应。数量仅用于比较。半反应正系数消耗、负系数生成。按电子最小公倍数反向叠加，消去电子，校验元素含 H/O 及电荷，去重并排除同元素组合。电势源是半反应对的 E°，不要用物种单值代替。跨三区按当前环境选最大正 `round2(E°氧化剂−E°还原剂)`，默认同分按 ID。
+- **连锁**　`groups=min(氧化剂mol/a,还原剂mol/b)`，勿先舍入组数。按比例消耗、分流，重新搜索，最多 100 步。主动奖励 `min(5,round2(Σ n×groups))`，n 为总式每组电子数。每步两种实际用量加环境 H⁺/OH⁻ 净耗或净产的量计入 `totalConsumed`，水只记配平和明细。普通塞牌取累计总消耗向下取整，从下家沿方向每人最多 5 张，每席至多一次，包括可能绕到出牌者。
+- **容量与胜负**　`normalizeSpeciesForEnvironment` 先转换再统计。极碱下 Fe、Mg、Cu²⁺、Mn²⁺、Cr³⁺ 等转氢氧化物，Ag⁺、Cu⁺ 两份成一份氧化物，奇数百分位用 `oxideCarry`。Al、Zn 转可溶羟基络离子。`solutionMol` 只计带电水溶物，排除 H⁺、OH⁻、水、气体和沉淀。投放或连锁产物使容量 **>15.00** 时只清溶液、无奖励、强制换人，不判胜。看 `burstCount` 和日志，换人会清掉瞬时标志。正常结算手牌清空才胜，延迟横幅保留牌桌，单机终局才可看全部手牌。
+- **功能牌**　整张扣 1.00，不拆、不奖励，完成待选后弃牌并推进。蒸馏清溶液，有沉淀时作废仍消耗。过滤清沉淀，洗气清气体。按清除量向下取整塞牌，洗气再乘 2。逆转改方向且出牌者摸 1。铀按 `ELEMENT_ORDER` 升阶，跳过刚打出的换人，随后倒计 5 次换人，到期按 ID 恢复仍在手中的牌。通氟/加钠走 `transformAll` 的最高/最低价转换和全员摸牌，保留最后一张正常判胜例外。
+- **王炸**　完整加钠和通氟各一张，主动耗 2.00，清三区、全员各摸 1，有铀效果时按白名单与守恒尝试每人不同物种一升一降，无奖励并换人。抵挡消耗两张、不耗额度、不清场。可截断他人蒸馏/过滤/洗气的剩余溢出，单独通氟/加钠只免本人。普通反应、铀、主动王炸不可抵挡。
+- **记录**　结构化 `RecordEvent` 含出牌者、投放量、两半反应、总式、ΔE、组数和明细。CSV 按时间顺序，保留 BOM、转义与公式防护。累计看 `chain`，连锁爆仓看 `burst`，避免和逐步记录重复计数。
+
+**两条数值验收**　空余容量充足、极酸、稀有气体。① 5 mol Fe2+ 遇 0.01 mol MnO4-，消耗 H+ 0.08，生成水 0.04，总消耗 0.14，转移与奖励各 0.05，基础额度出牌后为 1.04。② 各 1 mol 的 `Cl2 + SO2 + 2H2O → 2Cl- + SO4^2- + 4H+`，ΔE 1.19 V，溶液 3 mol，奖励 2，塞牌 6，四人局分 5+1。
+
+## 联机与本地数据边界
+
+- 单进程内存房间，六位房间码。房主、AI、其余真人依次入席，真人满员且全准备后房主开局。SSE 每 15 秒心跳，断线约 1.5 秒重试，首帧恢复不重播。无连接且距更新超过一小时会回收，重启丢房间。比赛中主动退出解散，终局独立退出。没有断线托管或跨进程同步。
+- 服务端检查令牌、版本、席位、阶段、归属、额度和精度。只发本人完整手牌，别人仅 `{count}`。不发牌序、弃牌、他人的铀细节与私有日志。CSV、动画、重连、终局同样遵守。账号令牌和房间席位令牌分开，浏览器存储键为 `redox.account.v1`、`redox.room.v1`，同源标签页共享身份。
+- `data/` 或 `REDOX_DATA_DIR` 为私有目录，每目录只允许一个服务写入。首次生成 `secret.json` 中 32 字节密钥、`users.json`、`sessions.json` 和 `avatars/`。空用户库初始化管理员，随机密码只在终端显示一次。密码加盐 scrypt，7 天会话存受 HMAC 保护的摘要。无需写 `.env`。禁止把密钥、令牌、用户文件、头像、原始启动日志放进提示词、截图、提交或公开目录。测试用临时目录，不清空真实数据。
+
+## 启动与验收
+
+在 PowerShell 执行 `Set-Location -LiteralPath 'D:\Projects\Redox Card Game Main'`。双击 `start.bat` 自动补依赖，`start-dev.mjs` 拉起 `npm run server` 和 `npm run dev`。后端 3000–3002，Vite 5173–5199，地址以终端为准。检查两端 `/api/health` 返回 `{"ok":true}`，浏览器打开前端。Ctrl+C 后如有提示按 Y。手动双终端先启动后端，多个实例时给 Vite 指定实际 `REDOX_API_PORT`。
+
+| 变更范围 | 建议验收 |
+|---|---|
+| 通用 | `npm run check`、`npm run self-test`，Windows 双击 `check.bat` 等效。看最终退出码，摘要打印后还有断言 |
+| 共享规则、联机、账号 | `npm test` 包含构建、检查、规则、`test:online` 和 `test:accounts`。测 2/12 席位、重连、待选择、隐私和非法请求 |
+| 界面、动画、操作 | 另跑 `npm run test:browser`，用本机 Edge 或 `BROWSER_PATH` 指向 Chromium。看控制台、桌面与 360px 窄屏。模拟触屏不代表真机验收 |
+| 启动脚本、端口、代理 | 另跑 `npm run test:startup`。自动测试禁开浏览器，若改自动打开逻辑再单测默认浏览器。测试默认隔离，勿把 `REDOX_TEST_ORIGIN` 指向真实对局 |
+
+## 当前状态、风险与候选待办
+
+**版本锚点**　交接时本地 `main` 与本地记录的 `origin/main` 同为 `beedcd2`（提交说明 beta-0.1.0）。旧版分支 `backup/pre-vite-b6697a8` 位于 `b6697a8`。本机另有 `D:\Projects\Redox-Migration-b6697a8-1798774570728`，含 `00-playable` 至 `05-final` 六个目录，非最新工作区。需要比较旧版可用 `git worktree add --detach ../redox-before-vite backup/pre-vite-b6697a8`，不要重置当前目录。
+
+**最近变更风险**　交接时新版 `start.bat`、`startup-test.mjs`、README 尚未提交，`start-dev.mjs`、`check.bat` 和本文件仅在本地。新克隆未必有一键双进程启动。先看 `git status -sb` 和未跟踪文件，不能只看 HEAD。启动器解析 Node 和 Vite 就绪日志，升级工具或改日志时验证端口选择与代理。`npm run server` 复用已有 `dist/client`，`npm start` 重新构建再用 Node 单端口托管。改共享代码后重启后端，避免 Vite 热更新后两端规则不同。
+
+以下只在用户选择相应方向时立项。优先级是建议，未授权改规则。
+
+| 建议 | 已核对的现状 | 下次任务需明确 |
+|---|---|---|
+| P1 爆仓后的空手席位 | 15 mol Na+、1 mol SO2，最后一张 Cl2 触发连锁爆仓。实测换人且无胜者，绕回该玩家仍为 0 张 | 明确后续如何恢复行动。禁止把爆仓直接判胜或擅加罚抽 |
+| P1 满库反哺 | `addProduct` 先 `unshift` 后 `shift`，满库时移除刚插入的牌。旧需求希望挤掉旧底牌 | 明确同一步多产物的保留顺序。用 199/200 张和唯一 ID 验证牌顶、牌底和总数 |
+| P1 空气与形态 | `advanceTurn` 按换人时气氛对场上已有组合跑被动连锁，不自动补 O2。`setEnvironment` 只转换形态并查容量。切酸不自动溶解 | 若要“切换立即氧化”，先定氧来源、触发时机和重复结算边界 |
+| P2 AI 与化学覆盖 | `chooseAIEnvironment` 只评估维持或单项切换，依据主要是场上特定物种与数量。`estimateAction` 未完整模拟连锁。物种电势含回退值，部分电势估算，同元素组合被排除，NaH、NaN3、P2O3、N2O、N2O5、NO2、MnO4^2- 保留在数据库但不可抽取 | AI 优化保留大手牌剪枝。化学扩展先核对 `MANUAL_ONLY_SPECIES` 与 `SPECIAL_REACTIONS`，区分不可抽物种、形式转换和氧化还原反应 |
+| P2 工程限制 | `strictNullChecks`、`strictPropertyInitialization` 关闭。动作克隆全状态，SSE 快照携带该席位完整可见日志 | 先量测长局性能，再决定是否改数据结构。收紧类型时分模块验证 |
