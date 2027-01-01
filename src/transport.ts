@@ -30,7 +30,7 @@ async function request(path:string,body:object,token?:string){
 class OnlineTransport {
  identity:Identity|null=null;
  controller?:AbortController;
- onUpdate:(view:RoomView,id:string)=>void;
+ onUpdate:(view:RoomView,id:string,restore:boolean)=>void;
  onStatus:(message:string)=>void;
  onClose:()=>void;
  revision=-1;
@@ -69,7 +69,7 @@ class OnlineTransport {
     if([401,403,404].includes(response.status))break;
     if(!response.ok)throw Error('连接失败');
     this.onStatus('');
-    let buffer='';
+    let buffer='',initial=true;
     for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
      if(signal.aborted)return;
      buffer+=chunk;
@@ -79,10 +79,14 @@ class OnlineTransport {
       const row=frame.split('\n').find(line=>line.startsWith('data:'));
       if(!row)continue;
       const view=JSON.parse(row.slice(5));
+      // A reconnect may deliver the revision already displayed. Only the
+      // first snapshot is historical. The next live action should still animate.
+      const restore=initial||view.revision!==this.revision+1;
+      initial=false;
       if(view.revision<=this.revision)continue;
       if(view.phase==='closed'){this.reset();this.onClose();return}
       this.revision=view.revision;
-      this.onUpdate(view,identity.playerId);
+      this.onUpdate(view,identity.playerId,restore);
      }
     }
    }catch(error){if(signal.aborted)return;if(!(error instanceof TypeError))console.error(error)}

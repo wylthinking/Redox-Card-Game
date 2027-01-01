@@ -1,4 +1,5 @@
 // Optional integration test. Uses the installed Chromium browser, no npm packages.
+import {testMotion,testCardPanel} from './motion-test.mjs';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -168,6 +169,11 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   }
   await guest.click('#ready');
  await click('#ready');await wait("!document.querySelector('#room-start').disabled");
+ await js(`(async()=>{
+  const {onlineTransport:t}=await import('./transport.js'),update=t.onUpdate,dispatch=t.dispatch;
+  t.onUpdate=function(v,...args){window.snapshot=v.state;return update.call(this,v,...args)};
+  t.dispatch=function(a){window.submitted=a;return dispatch.call(this,a)};
+ })()`);
  await click('#room-start');await wait("document.querySelector('#env-modal').offsetWidth");
  await click('#confirm-env');await wait("!document.querySelector('#env-modal').offsetWidth");
  // Check that a 25-card hand fits without shrinking or clipping any card.
@@ -175,17 +181,23 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
   const layout=await js(`(()=>{
    const hand=document.querySelector('#hand'),cards=[...hand.querySelectorAll('.card')];
-   return {count:cards.length,deck:document.querySelector('#deck-count').innerText,
+   const real=snapshot.hands[snapshot.seat],keys=new Set(real.map(c=>c.templateType==='UTILITY'?c.id:[c.species.formula,c.species.state,c.species.charge].join('|')));
+   const grouped=cards.length===keys.size&&cards.every(c=>{
+    const ids=c.dataset.ids.split(' '),items=real.filter(h=>ids.includes(h.id));
+    return items.length===+c.dataset.count&&items.every(h=>h.species.formula===items[0].species.formula)&&
+     Math.abs(items.reduce((sum,h)=>sum+h.mol,0)-Number(c.dataset.mol))<.001;
+   });
+   return {count:cards.reduce((n,c)=>n+Number(c.dataset.count),0),grouped,deck:document.querySelector('#deck-count').innerText,
     wrap:cards.at(-1).offsetTop>cards[0].offsetTop,
-    scroll:hand.scrollHeight>hand.clientHeight,
-    fits:hand.scrollWidth<=hand.clientWidth&&cards.every(c=>c.offsetWidth>=120&&
+    scroll:innerWidth>767||hand.scrollHeight>hand.clientHeight,
+    fits:hand.scrollWidth<=hand.clientWidth&&cards.every(c=>(innerWidth>767?c.offsetWidth>=80&&c.offsetWidth<=92:c.offsetWidth>=68&&c.offsetWidth<=78)&&
      [...c.children].every(el=>el.scrollWidth<=el.clientWidth)&&
      c.querySelector('.card-name').getBoundingClientRect().bottom<=c.querySelector('.card-bottom').getBoundingClientRect().top)};
   })()`);
-  assert.deepEqual(layout,{count:25,deck:'150',wrap:true,scroll:true,fits:true});
+  assert.deepEqual(layout,{grouped:true,count:25,deck:'150',wrap:true,scroll:true,fits:true});
  }
  const point=await js(`(()=>{
-  const card=[...document.querySelectorAll('.card:not(.utility-card)')].at(-1);
+  const card=[...document.querySelectorAll('#hand .card:not(.utility-card)')].at(-1);
   card.scrollIntoView({block:'center'});
   const rect=card.getBoundingClientRect();
   return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,top:document.querySelector('#hand').scrollTop};
@@ -193,6 +205,15 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  assert(point.top>0);
  for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,button:'left',clickCount:1});
  await wait("document.querySelector('#mol-input').offsetWidth");
+ const expected=await js(`(()=>{
+  const p=document.querySelector('#stack-select');
+  if(document.querySelector('#hand .stack')){
+   document.querySelector('#modal-close').click();document.querySelector('#hand .stack').click();
+   if(p.hidden||p.options.length<2)throw Error('missing stack');
+   p.selectedIndex=1;p.dispatchEvent(new Event('change'));
+  }
+  return p.value;
+ })()`);
  console.log('25-card layout passed at 1366 and 360 px, scrolled hand selection passed');
  for(const val of ['','0','-0.1','1.01','999','0.001']){
   await type('#mol-input',val);await click('#play-card');
@@ -203,25 +224,31 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  assert.equal(await js("document.querySelector('#mol-input').value"),'0.37');
  await type('#mol-input','0.1');await js('document.activeElement.blur()');
  assert.equal(await js("document.querySelector('#mol-input').value"),'0.10');
- await js("const slider=document.querySelector('#mol-range');slider.value=.25;slider.dispatchEvent(new Event('input'))");
+ assert(await js("!document.querySelector('#mol-range,#logs,.log-panel,#clear-log')"));
+ await type('#digit-10','2');await type('#digit-1','5');
  assert.equal(await js("document.querySelector('#mol-input').value"),'0.25');
  await type('#mol-input','');await type('#mol-input','0.37');
- assert.equal(await js("document.querySelector('#mol-range').value"),'0.37');
+ assert.equal(await js("'0.'+document.querySelector('#digit-10').value+document.querySelector('#digit-1').value"),'0.37');
  await send('Emulation.setDeviceMetricsOverride',{width:360,height:640,deviceScaleFactor:1,mobile:false});
  assert(await js("document.querySelector('#play-card').getBoundingClientRect().bottom<=640&&document.documentElement.scrollWidth<=360"));
  await click('#play-card');await wait("document.querySelector('#ap').innerText.includes('0.63')");
+ assert.equal(await js("submitted.cardId"),expected);
+ assert.equal(await js("snapshot.hands[snapshot.seat].find(c=>c.id===submitted.cardId).mol"),.63);
  await send('Page.reload');await delay(300);
  await wait("document.body.dataset.view==='game'&&document.querySelector('#ap').innerText.includes('0.63')");
+ assert(!await js("document.querySelector('.fx-node')!==null"));
  if(context){
   assert(await js("document.querySelector('#profile-btn').textContent.includes('实验员')&&document.querySelector('#seats').innerText.includes('实验员')"));
-  await guest.wait("document.querySelector('#logs .profile-badge img')?.naturalWidth===128");
+  await guest.click('#record-btn');
+  await guest.wait("document.querySelector('#records').innerText.includes('实验员')");
+  await guest.click('#record-panel [data-dismiss]');
   console.log('Room profiles passed: guest, public text, seats, log and account/seat refresh');
  }
  await click('#end-turn');
  await guest.wait("document.querySelector('#env-modal').offsetWidth");
  await guest.click('#confirm-env');
  await guest.wait("!document.querySelector('#env-modal').offsetWidth");
- assert.equal(await guest.js("document.querySelectorAll('.card').length"),25);
+ assert.equal(await guest.js("Number(document.querySelector('#hand-size').textContent)"),25);
  await guest.click('#end-turn');
  await wait("document.querySelector('#env-modal').offsetWidth");
  await click('#confirm-env');
@@ -245,10 +272,10 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   const normal=".card:not(.utility-card)";
   for(let i=0;i<4;i++){
    await click('#confirm-env');await wait('!'+env);
-   if(await js("!!document.querySelector('.utility-card')||document.querySelectorAll('.card').length!=="+(4-i)))break;
+   if(await js("!!document.querySelector('.utility-card')||Number(document.querySelector('#hand-size').textContent)!=="+(4-i)))break;
    await click(normal);await click('#play-card');
    await wait("!document.querySelector('#modal').offsetWidth");
-   if(await js("document.querySelector('#logs').innerText.includes('获得胜利')")){
+   if(await js("document.querySelector('#reaction-state').innerText.includes('实验完成')")){
     won=true;break;
    }
    await click('#end-turn');await guest.wait(env);
@@ -293,7 +320,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  await send('Emulation.clearDeviceMetricsOverride');
  await click('#single-player-btn');await type('#player-count','8');await type('#ai-count','7');await type('#hand-count','25');
  await click('#start-game');await click('#confirm-env');
- assert.equal(await js("document.querySelectorAll('.card').length"),25);
+ assert.equal(await js("Number(document.querySelector('#hand-size').textContent)"),25);
  assert.equal(await js("document.querySelector('#deck-count').innerText"),'0');
  const seats=await js("document.querySelector('#seats').innerText");
  await click('#settings-btn');assert(await visible('#setup-abandon'));
@@ -319,7 +346,7 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
    if(!q('.utility-card')){
     for(let i=0;i<4;i++){
      click('.card');click('#play-card');
-     if(i===3&&q('#logs').innerText.includes('获得胜利'))return true;
+     if(i===3&&q('#reaction-state').innerText.includes('实验完成'))return true;
      if(q('#env-modal').offsetWidth)break;
      if(i<3){
       click('#end-turn');
@@ -356,13 +383,14 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
   };
   document.querySelector('#turn-ph').value='base';
  })()`);
- await click('#confirm-env');await delay(1150);
+ await click('#confirm-env');assert(await visible('.glow.burst'));await delay(1150);
  assert(!await visible('#winner-screen'));
- assert(await js("document.body.dataset.view==='game'&&document.querySelector('#logs').innerText.includes('爆仓')&&document.querySelectorAll('.seat')[1].classList.contains('active')"));
+ await click('#record-btn');
+ assert(await js("document.body.dataset.view==='game'&&document.querySelector('#records').innerText.includes('爆仓')&&document.querySelectorAll('.seat')[1].classList.contains('active')"));
  assert(await visible('#env-modal'));await click('#confirm-env');
  assert.equal(await js("document.querySelector('#capacity').innerText"),'0.00');
  await click('#settings-btn');await click('#start-game');
- assert.deepEqual(await js("['.seat','.seat.ai','#hand .card'].map(s=>document.querySelectorAll(s).length)"),[4,3,5]);
+ assert.deepEqual(await js("['.seat','.seat.ai'].map(s=>document.querySelectorAll(s).length).concat(+document.querySelector('#hand-size').textContent)"),[4,3,5]);
  assert.equal(await js("document.getElementById('deck-count').textContent"),'180');
  await click('#confirm-env');
  // Stage only the input cards. Exercise the real selection, UI dispatch and advance paths.
@@ -376,16 +404,30 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
    click('#settings-btn');q('#ai-count').value=0;click('#start-game');
    const dispatch=t.dispatch;
    t.dispatch=function(s,a){
-    t.dispatch=dispatch;s.hands[0][0]=makeCard(kind);s.hands[0][1]=makeCard('Fe2+');
+    t.dispatch=dispatch;
+    for(const hand of s.hands.slice(1))hand[0]=makeCard('Fe2+');
+    s.hands=s.hands.map(h=>h.map(c=>c.species.formula==='加钠'?makeCard('Na+'):c));
+    if(kind==='过滤')s.solids=[makeCard('Cu',.25)];
+    else if(kind==='洗气')s.gases=[makeCard('SO2',.25)];
+    else s.solution=[makeCard('Fe2+',.25)];
+    s.hands[0][0]=makeCard(kind);s.hands[0][1]=makeCard('Fe2+');
     return dispatch.call(this,s,a);
    };
-   click('#confirm-env');click('#hand .card');
+   q('#turn-atmosphere').value='inert';click('#confirm-env');click('#skip-motion');click('#hand .card');
    if(q('#split-controls').offsetWidth||q('#play-card').disabled)throw Error(kind);
    click('#play-card');
    if(kind==='铀'){
     if(!q('.uranium-choice')||q('#hand-size').innerText!=='5')throw Error('铀待选');
     click('.uranium-choice button');
    }
+   if(kind==='逆转'){
+    if(!q('#direction-label').getAnimations().length)throw Error('direction feedback');
+   }else if(kind==='铀'){
+    if(!q('.orbit')||!q('.u-clock'))throw Error('uranium clock');
+   }else if(kind==='通氟'||kind==='加钠'){
+    if(document.querySelectorAll('.wave').length!==2||!q('.blast')||!q('.arena .species-pill')
+       ||!q(kind==='通氟'?'.cold-flash':'.sodium'))throw Error(kind+' wave');
+   }else if(!q('.evaporate'))throw Error(kind+' clear');
    out.push([kind,q('.seat b').innerText.split(' ')[0],q('#deck-count').innerText,!!q('#env-modal').offsetWidth]);
    click('#confirm-env');
   }
@@ -432,10 +474,14 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  for(const id of ['record-panel','learn-panel']){
   await click(id==='record-panel'?'#record-btn':'#learn-btn');
   const p=await js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return {x:r.x+20,y:r.y+20}})()");
-  for(const [type,x,y] of [['mousePressed',p.x,p.y],['mouseMoved',300,350],['mouseReleased',300,350]]){
+  for(const [type,x,y] of [['mousePressed',p.x,p.y],['mouseMoved',38,215],['mouseReleased',38,215]]){
    await send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
   }
-  assert(await js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return r.x>0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1&&r.y!=="+(p.y-20)+"})()"));
+  await delay(190);
+  const check="(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return r.x===8&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1&&r.y>=document.querySelector('.topbar').getBoundingClientRect().bottom&&JSON.parse(localStorage.getItem('redox.window."+id+"'))[0]===8})()";
+  assert(await js(check),id+' snap');
+  await click('#'+id+' [data-dismiss]');await js("document.getElementById('"+id+"').style.left='88px'");
+  await click(id==='record-panel'?'#record-btn':'#learn-btn');assert(await js(check),id+' restore');
   await click('#'+id+' [data-fold]');assert(!await visible('#'+id+' .window-content'));await click('#'+id+' [data-fold]');
  }
  const exported=await js(`(async()=>{
@@ -447,5 +493,6 @@ await withServer(async (origin,context)=>browser(origin,async({js,click,type,sen
  assert.match(exported[0],/^redox-log-\d{8}-\d{4}\.csv$/);assert.deepEqual(exported[1],[239,187,191]);
  assert(exported[2].includes('MnO4-')&&exported[2].includes('1.85')&&exported[2].includes('Fe3+'));
  console.log('7 utility clicks, empty defaults, host hands, action choices, half filters, drag/fold, CSV passed');
- console.log('Browser passed: burst continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, slider, mobile, room, reload, local, AI');
+ await click('#restart');await testMotion({js,click,type,send,wait});await testCardPanel({js,click,type,send,wait});
+ console.log('Browser passed: burst continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, digit wheels, mobile, room, reload, local, AI');
 }));

@@ -48,7 +48,9 @@ function snapshot(r:RoomState,m:Member){
  if(!s||r.closed)return view;
  const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
  view.state={env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns,
-  turn:s.turn,seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
+  pendingDefense:s.pendingDefense?{player:s.pendingDefense.player,kind:s.pendingDefense.kind,count:s.pendingDefense.count}:null,
+  ownUranium:s.uraniumEffects.filter(e=>e.player===m.seat).map(({cardId,remaining})=>({cardId,remaining})),
+  drawCounts:r.drawCounts??[],turn:s.turn,seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
   hands:s.hands.map((h,i)=>i===m.seat?h:{count:h.length}),
   pendingUranium:s.pendingUranium?.player===m.seat?{player:m.seat}:null};
  return view;
@@ -61,7 +63,8 @@ function sendEvent(res:ServerResponse,view:RoomView){
  if(res.destroyed||res.writableEnded)return;
  res.write('id: '+view.revision+'\ndata: '+JSON.stringify(view)+'\n\n');
 }
-function publish(r:RoomState){
+function publish(r:RoomState,drawCounts:number[]=[]){
+ r.drawCounts=drawCounts; // Keep each revision identical on SSE reconnect.
  r.revision++;
  r.updated=Date.now();
  for(const [res,m] of r.clients){
@@ -71,7 +74,7 @@ function publish(r:RoomState){
  clearTimeout(r.timer);
  if(r.closed){rooms.delete(r.code);return}
  const s=r.game;
- if(s&&s.winner===null&&s.players[s.currentPlayer].isAI){
+ if(s&&s.winner===null&&s.players[s.pendingDefense?.player??s.currentPlayer].isAI){
   r.timer=setTimeout(()=>{
    try{apply(r,nextAIIntent(r.game,r.steps))}
    catch(error){console.error(error);r.closed=true;publish(r)}
@@ -80,15 +83,22 @@ function publish(r:RoomState){
 }
 function apply(r:RoomState,intent:EngineIntent){
  const previous=r.game.currentPlayer;
+ const held=r.game.hands.map(h=>new Set(h.map(c=>c.id)));
  r.game=dispatchIntent(r.game,intent).state;
+ const drawCounts=r.game.hands.map((h,i)=>h.filter(c=>!held[i].has(c.id)).length);
  r.steps=previous===r.game.currentPlayer?r.steps+1:0;
- publish(r);
+ publish(r,drawCounts);
 }
 function action(r:RoomState,m:Member,a:ActionPayload){
  const s=r.game,player=m.seat;
  requireThat(a.type==='playCard'||!('mol' in a),'只有物种牌可指定投放量');
- requireThat(s&&s.winner===null&&player===s.currentPlayer,'当前无法行动',409);
+ requireThat(s&&s.winner===null&&player===(s.pendingDefense?.player??s.currentPlayer),'当前无法行动',409);
  requireThat(a.revision===r.revision,'对局已更新，请重试',409);
+ if(s.pendingDefense){
+  if(a.type==='accept-draw')return apply(r,{type:a.type,player});
+  requireThat(a.type==='block','请决定是否使用王炸抵挡');
+  return apply(r,{type:a.type,player,sodiumId:a.sodiumId,fluorineId:a.fluorineId});
+ }
  if(s.pendingUranium){
   requireThat(a.type==='uraniumChoice'&&s.pendingUranium.player===player,'请先选择铀目标');
   const handIndex=s.hands[player].findIndex(c=>c.id===a.cardId);
@@ -100,6 +110,7 @@ function action(r:RoomState,m:Member,a:ActionPayload){
   checkEnv(a.ph,a.atmosphere);
   return apply(r,{type:'set-environment',ph:a.ph,atmosphere:a.atmosphere});
  }
+ if(a.type==='bomb')return apply(r,{type:a.type,player,sodiumId:a.sodiumId,fluorineId:a.fluorineId});
  if(a.type==='endTurn')return apply(r,{type:'end-turn'});
  if(a.type!=='utility'&&a.type!=='playCard')throw Error('动作阶段无效');
  const index=s.hands[player].findIndex(c=>c.id===a.cardId);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {availableActions,chooseUraniumTarget,maxInitialHand,validateInitialDeal,aiCandidates,drawCards,resolveChain,projectedSolutionMol,createGame,makeCard,playCard,playUtility,endTurn,solutionMol,aiTakeTurn,chooseAIAction,setEnvironment,findBestReaction,normalizeSpeciesForEnvironment} from './dist/engine.js';
 import {TEMPLATE_COUNTS,TEMPLATE_WHITELIST,MANUAL_ONLY_SPECIES,SPECIAL_REACTIONS,round2,REDOX_REACTIONS,HALF_REACTIONS,combineHalfReactions} from './dist/chem-data.js';
+import {handGroups} from './dist/hand-view.js';
 import {localTransport} from './dist/transport.js';
 assert.equal(createGame().settings.initialHand,5);
 const deals=[[2,25,150],[4,25,100],[8,25,0],[9,22,2],[10,20,0],[11,18,2],[12,16,8]];
@@ -101,7 +102,7 @@ let env=createGame(2,4,{aiCount:1});assert.equal(setEnvironment(env,'base','iner
 let base=createGame(2,5,{aiCount:1,ph:'base',atmosphere:'inert'});base.solution.push(makeCard('CrO4^2-',1,'Cr_mO_n'),makeCard('Fe2+',1,'Fe'));assert.ok(base.logs);const cr=REDOX_REACTIONS.find(x=>x.oxidant==='CrO4^2-');assert.ok(cr);
 let burst=createGame(2,5,{atmosphere:'inert'});burst.hands[0][0]=makeCard('Fe2+',1,'Fe');burst.solution.push(makeCard('Fe2+',15,'Fe'));const b=playCard(burst,0,burst.hands[0][0].id,1);assert.equal(b.burst,true);assert.equal(burst.solution.length,0);assert.equal(burst.currentPlayer,1);
 let order=createGame(4,4,{aiCount:3,atmosphere:'inert'});assert.equal(order.currentPlayer,0);order.hands[0][0]=makeCard('逆转',1,'逆转');playUtility(order,0,0);assert.equal(order.direction,-1);assert.equal(order.currentPlayer,3);endTurn(order);assert.equal(order.currentPlayer,2);
-let overflow=createGame(4,4,{aiCount:3,atmosphere:'inert'});overflow.hands[0][0]=makeCard('洗气',1,'洗气');overflow.gases=[makeCard('Cl2',13,'Cl')];const wash=playUtility(overflow,0,0);assert.equal(wash.penalty.reduce((sum,x)=>sum+x.count,0),20);assert.deepEqual(wash.penalty.map(x=>x.count),[5,5,5,5]);
+let overflow=createGame(4,4,{aiCount:3,atmosphere:'inert'});overflow.hands=overflow.hands.map(h=>h.map(()=>makeCard('Na+')));overflow.hands[0][0]=makeCard('洗气',1,'洗气');overflow.gases=[makeCard('Cl2',13,'Cl')];const wash=playUtility(overflow,0,0);assert.equal(wash.penalty.reduce((sum,x)=>sum+x.count,0),20);assert.deepEqual(wash.penalty.map(x=>x.count),[5,5,5,5]);
 for(const kind of ['蒸馏','过滤','洗气','逆转','通氟','加钠','铀']){const f=createGame(2,5,{aiCount:1,atmosphere:'inert'});f.hands[0][0]=makeCard(kind,1,kind);if(kind==='蒸馏')f.solution.push(makeCard('Fe2+',1,'Fe'));if(kind==='过滤')f.solids.push(makeCard('Fe',1,'Fe'));if(kind==='洗气')f.gases.push(makeCard('Cl2',1,'Cl'));if(kind==='铀')f.hands[0][1]=makeCard('Fe2+',1,'Fe');const result=playUtility(f,0,0);if(kind==='铀'){assert.equal(result.requiresChoice,'uranium');}else assert.ok(result)}
 const aiCase = createGame(2, 5, {aiCount: 1, atmosphere: 'inert'});
 aiCase.hands[1] = [makeCard('Fe2+', 1), makeCard('Fe2+', 1)];
@@ -139,7 +140,7 @@ for (const players of [2, 4, 12]) {
   simulations.push(stats);
 }
 
-const gameAt=ph=>createGame(2,5,{aiCount:0,ph,atmosphere:'inert'});
+const gameAt=ph=>{const s=createGame(2,5,{aiCount:0,ph,atmosphere:'inert'});s.hands[1]=s.hands[1].map(()=>makeCard('Na+'));return s};
 const displaced=gameAt('acid');
 displaced.solution=[makeCard('SO2',.37)];displaced.gases=[makeCard('SO2',.30)];
 assert.equal(resolveChain(displaced).events.length,0);
@@ -288,6 +289,7 @@ const snap=g=>({hands:g.hands.map(h=>h.length),deck:g.deck.length,
  zones:['solution','gases','solids'].map(k=>g[k].map(c=>c.species.formula+' '+c.mol).join(','))});
 for(const kind of UTILITY_CARDS){
  const g=createGame(3,5,{aiCount:0,atmosphere:'inert'});
+ for(const hand of g.hands.slice(1))hand.forEach((c,i)=>hand[i]=makeCard('Cu'));
  g.hands[0][0]=makeCard(kind);g.hands[0][1]=makeCard('Fe2+');
  g.solution=[makeCard('Fe2+',2)];g.gases=[makeCard('Cl2',1)];
  if(kind!=='蒸馏')g.solids=[makeCard('Cu',2)];
@@ -334,4 +336,125 @@ for(const kind of UTILITY_CARDS){
  assert.equal(out.totalConsumed,6);assert.equal(out.electronTransfer,3);
  assert.equal(out.reward,3);assert.equal(g.actionPoints,3);
  console.log('CrO4^2- + Fe(OH)2: 2 OH- generated, 3 mol e-, +3.00 mol');
+}
+
+{
+ const g=createGame(2,25);
+ const cards=g.hands[0]=Array.from({length:25},()=>makeCard('Fe2+'));
+ cards[0].mol=.37;cards[1].mol=.63;
+ const original=structuredClone(cards);
+ const stack=handGroups(g,0);
+ assert.equal(stack.length,1);assert.equal(stack[0].mol,24);
+ assert.deepEqual(stack[0].entries.map(({index,card})=>[index,card.id]),cards.map((c,i)=>[i,c.id]));
+ assert.deepEqual(cards,original);
+ cards[2]=makeCard('Fe3+');
+ cards[3].species={...cards[3].species,state:'solid'};
+ cards[4]=makeCard('铀');cards[5]=makeCard('铀');
+ g.uraniumEffects=[{player:0,cardId:cards[6].id,remaining:4}];
+ const groups=handGroups(g,0);
+ assert.equal(groups.length,6);
+ assert.equal(groups.find(x=>x.remaining===4).entries[0].index,6);
+ assert.equal(groups.flatMap(x=>x.entries).length,25);
+ assert.deepEqual(handGroups({hands:[{count:25}]},0),[]);
+ console.log('Hand groups passed: 25 real IDs, amount, phase, charge, uranium, utilities, privacy');
+}
+
+import {bombPair,canBlock,changeValences} from './dist/bomb.js';
+import {dispatchIntent,nextAIIntent} from './dist/engine.js';
+import {studyFor} from './dist/card-study.js';
+import {atomCounts,SPECIES_DB} from './dist/chem-data.js';
+{
+ const cards=(...f)=>f.map(name=>makeCard(name));
+ const pair=()=>cards('加钠','通氟');
+ const setup=()=>{
+  const s=createGame(4,5,{aiCount:0,atmosphere:'inert'});
+  s.hands=s.hands.map(()=>cards('Fe2+','Cu+','蒸馏'));
+  s.hands[0].push(...pair());
+  setEnvironment(s,'acid','inert');s.actionPoints=2;
+  s.solution=[makeCard('Na+',9)];s.gases=[makeCard('O2',4)];s.solids=[makeCard('Fe',6)];
+  return s;
+ };
+ for(const uranium of [false,true]){
+  const g=setup(),intent={type:'bomb',player:0,...bombPair(g.hands[0])};
+  assert(availableActions(g,0).some(a=>a.type==='bomb'&&!a.reason));
+  assert.equal(nextAIIntent(g).type,'bomb');
+  assert.throws(()=>dispatchIntent(g,{...intent,player:2}));
+  assert.throws(()=>dispatchIntent(g,{...intent,sodiumId:g.hands[1][0].id}));
+  assert.throws(()=>dispatchIntent({...g,actionPoints:1.99},intent));
+  assert.throws(()=>dispatchIntent({...g,envSwitchAvailable:true},intent));
+  if(uranium){
+   g.uraniumTurns[1]=5;
+   g.uraniumEffects=[{cardId:g.hands[1][0].id,player:1,remaining:5,skipFirst:false,original:structuredClone(g.hands[1][0])}];
+  }
+  const {state:s,result}=dispatchIntent(g,intent);
+  assert.equal(result.reward,0);assert.equal(result.electronTransfer,0);
+  assert.deepEqual(snap(s),{hands:[4,4,4,4],deck:176,zones:['','','']});
+  assert.equal(s.burstCount,0);assert.equal(s.currentPlayer,1);assert.equal(s.winner,null);
+  assert.equal(s.logs.filter(l=>l.bomb?.kind==='draw').length,4);
+  assert.equal(s.logs.find(l=>l.bomb?.kind==='clear').playedMol,2);
+  assert(!s.hands.flat().some(c=>[intent.sodiumId,intent.fluorineId].includes(c.id)));
+  for(let i=0;i<4;i++){
+   const edits=s.logs.filter(l=>l.privatePlayer===i&&l.bomb?.kind==='valence').map(l=>l.bomb);
+   if(!uranium){
+    assert.equal(edits.length,0);assert.deepEqual(s.hands[i].slice(0,3),g.hands[i].slice(0,3));continue;
+   }
+   assert.deepEqual(edits.map(e=>e.direction).sort(),['max','min']);assert.notEqual(edits[0].from,edits[1].from);
+   for(const e of edits){
+    assert(!e.reason);const to=SPECIES_DB[e.to],from=SPECIES_DB[e.from];
+    const main=Object.keys(from.oxidationStates).find(x=>!['O','H'].includes(x))??'O';
+    assert(TEMPLATE_WHITELIST[to.template].includes(e.to));
+    assert.equal(round2(e.before*atomCounts(e.from)[main]),round2(e.after*atomCounts(e.to)[main]));
+    assert((to.oxidationStates[main]-from.oxidationStates[main])*(e.direction==='max'?1:-1)>0);
+   }
+  }
+  assert(recordsCSV(s.logs,String).includes('王炸'));
+ }
+ const empty=setup();empty.deck=[];empty.discard=[];
+ const recycled=dispatchIntent(empty,{type:'bomb',player:0,...bombPair(empty.hands[0])}).state;
+ assert.equal(recycled.deck.length,0);
+ assert.equal(recycled.logs.filter(r=>r.bomb?.kind==='draw').reduce((n,r)=>n+r.bomb.count,0),2);
+ assert.equal(recycled.burstCount,0);
+ const g=setup();g.hands[1]=cards('蒸馏','CrO3');g.hands[1][1].mol=.01;
+ assert(changeValences(g,1).every(e=>e.reason)); // 0.005 Cr2O3 is unrepresentable
+ g.hands[1]=cards('Fe2+');assert.equal(changeValences(g,1).filter(e=>e.to).length,1);
+ for(const kind of ['蒸馏','过滤','洗气','加钠','通氟']){
+  const s=setup();s.hands[0]=cards(kind,'Na+');s.hands[1].push(...pair());
+  if(kind==='蒸馏')s.solids=[];
+  const oldDeck=s.deck.length;
+  const wait=playUtility(s,0,0);
+  assert.equal(wait.requiresChoice,'defense',kind);
+  assert.equal(s.deck.length,oldDeck);
+  assert.deepEqual(availableActions(s,1).map(a=>a.type),['block','accept-draw']);
+  assert.throws(()=>dispatchIntent(s,{type:'end-turn'}));
+  assert.throws(()=>dispatchIntent(s,{type:'accept-draw',player:0}));
+  const block={type:'block',player:1,...bombPair(s.hands[1])};
+  const next=dispatchIntent(s,block).state,global=['加钠','通氟'].includes(kind);
+  assert.equal(next.currentPlayer,1);assert.equal(next.pendingDefense,null);
+  assert.equal(next.hands[1].length,3);assert.equal(next.deck.length,oldDeck-(global?3:0));
+  assert.equal(next.hands[0].length,global?2:1);assert(next.logs.some(l=>l.bomb?.kind==='block'));
+  assert.throws(()=>dispatchIntent(next,block));
+  if(!global){
+   assert.equal(next.hands[2].length,3);
+   assert.equal(nextAIIntent(s).type,'block');
+   const accept=dispatchIntent(s,{type:'accept-draw',player:1}).state;
+   assert.equal(accept.hands[1].length,10);assert(accept.hands[2].length>3);
+  }
+ }
+ const reverse=setup();reverse.direction=-1;reverse.hands[0]=cards('洗气','Fe');reverse.hands[2]=pair();
+ playUtility(reverse,0,0);
+ assert.equal(reverse.pendingDefense.player,2);assert.equal(reverse.hands[3].length,8);
+ const win=dispatchIntent(reverse,{type:'block',player:2,...bombPair(reverse.hands[2])}).state;
+ assert.equal(win.winner,2);assert.equal(win.hands[2].length,0);
+ assert(!canBlock('铀',0,1,pair()));assert(!canBlock('反应',0,1,pair()));assert(!canBlock('洗气',0,0,pair()));
+ const regular=setup();regular.hands[1].push(...pair());regular.solution=[makeCard('Fe2+',5)];regular.gases=[];regular.solids=[];
+ regular.hands[0][0]=makeCard('MnO4-');
+ playCard(regular,0,regular.hands[0][0].id);
+ assert(!regular.pendingDefense);assert.equal(regular.hands[1].length,10);
+ for(const ph of ['acid','base'])for(const f of Object.keys(SPECIES_DB)){
+  const {stable,halves,reactions}=studyFor(makeCard(f),{ph,atmosphere:'inert'});
+  const relevant=[f,stable];
+  assert.deepEqual(halves.map(h=>h.id),HALF_REACTIONS.filter(h=>h.environment===ph&&(relevant.includes(h.from)||relevant.includes(h.to))).map(h=>h.id));
+  assert.deepEqual(reactions.map(r=>r.id),REDOX_REACTIONS.filter(r=>r.environment===ph&&r.deltaE>0&&(relevant.includes(r.oxidant)||relevant.includes(r.reductant))).map(r=>r.id));
+ }
+ console.log('Bomb passed: cost, draw, valence, conservation, block/decline, overflow, reverse, AI, private CSV, study coverage');
 }

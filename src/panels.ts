@@ -7,31 +7,63 @@ const el=(id:string)=>document.getElementById(id);
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){
  const item=document.createElement(tag);item.textContent=text;return item;
 }
-function draggable(panel:HTMLElement){
+export function draggable(panel:HTMLElement){
  const bar=panel.querySelector('header');
- function place(x:number,y:number){
+ const key='redox.window.'+panel.id;
+ const floor=()=>Math.max(8,Math.min(innerHeight-64,document.querySelector('.topbar').getBoundingClientRect().bottom+8));
+ function place(x:number,y:number,snap=false){
+  const top=floor();
+  const hand=el('hand').getBoundingClientRect();
+  const limit=hand.top>=top+210?Math.min(innerHeight,hand.top):innerHeight;
+  const width=document.documentElement.clientWidth;
+  panel.style.maxWidth=Math.max(1,width-16)+'px';
+  panel.style.maxHeight=Math.max(48,limit-top-8)+'px';
+  const right=width-panel.offsetWidth-8,bottom=limit-panel.offsetHeight-8;
+  if(snap){
+   if(x<=22)x=8;else if(right-x<=14)x=right;
+   if(y-top<=14)y=top;else if(bottom-y<=14)y=bottom;
+  }
   panel.style.right='auto';
-  panel.style.left=Math.max(0,Math.min(innerWidth-panel.offsetWidth,x))+'px';
-  panel.style.top=Math.max(0,Math.min(innerHeight-panel.offsetHeight,y))+'px';
+  panel.style.left=Math.max(8,Math.min(right,x))+'px';
+  panel.style.top=Math.max(top,Math.min(bottom,y))+'px';
  }
- const fit=()=>{if(!panel.hidden)place(panel.offsetLeft,panel.offsetTop)};
- let dx=0,dy=0;
+ let dx=0,dy=0,pointer=-1;
+ const fit=()=>{if(!panel.hidden&&pointer<0&&panel.offsetWidth)place(panel.offsetLeft,panel.offsetTop)};
  bar.onpointerdown=e=>{
-  if(e.button!==0||(e.target as Element).closest('button'))return;
+  if(!e.isPrimary||e.button!==0||pointer>=0||(e.target as Element).closest('button,input,select,a'))return;
   dx=e.clientX-panel.offsetLeft;dy=e.clientY-panel.offsetTop;
-  bar.setPointerCapture(e.pointerId);
+  panel.classList.add('dragging');pointer=e.pointerId;
+  bar.setPointerCapture(pointer);
  };
- bar.onpointermove=e=>{if(bar.hasPointerCapture(e.pointerId))place(e.clientX-dx,e.clientY-dy)};
+ bar.onpointermove=e=>{if(pointer===e.pointerId&&bar.hasPointerCapture(pointer))place(e.clientX-dx,e.clientY-dy)};
+ function release(e:PointerEvent){
+  if(e.pointerId!==pointer)return;
+  pointer=-1;panel.classList.remove('dragging');
+  const x=panel.offsetLeft,y=panel.offsetTop;
+  place(x,y,true);
+  try{localStorage.setItem(key,JSON.stringify([panel.offsetLeft,panel.offsetTop]))}catch{}
+  if(typeof panel.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&!document.body.classList.contains('still'))
+   panel.animate([{translate:(x-panel.offsetLeft)+'px '+(y-panel.offsetTop)+'px'},{translate:'0px 0px'}],{duration:140,easing:'ease-out'});
+ }
+ bar.onpointerup=bar.onpointercancel=bar.onlostpointercapture=release;
  panel.onpointerdown=()=>{
   document.querySelectorAll('.lab-window').forEach(p=>p.classList.toggle('front',p===panel));
  };
  const fold=bar.querySelector<HTMLButtonElement>('[data-fold]');
  fold.onclick=()=>{fold.textContent=panel.classList.toggle('folded')?'+':'−';fit()};
  bar.querySelector<HTMLButtonElement>('[data-dismiss]').onclick=()=>{panel.hidden=true};
- window.addEventListener('resize',fit);
- new ResizeObserver(fit).observe(panel);
+ window.addEventListener('resize',fit);window.addEventListener('scroll',fit,{passive:true});
+ const observer=new ResizeObserver(fit);
+ observer.observe(panel);observer.observe(el('hand'));observer.observe(el('seats'));
  return ()=>{
+  // On a scrolled phone, leave room for the first row of selectable cards.
+  const hand=el('hand').getBoundingClientRect();
+  if(hand.top<innerHeight&&hand.bottom>0&&scrollY>0){
+   const desired=Math.min(465,innerHeight-120);
+   if(hand.top<desired)window.scrollBy(0,hand.top-desired);
+  }
   panel.hidden=false;panel.classList.remove('folded');fold.textContent='−';
+  try{const pos=JSON.parse(localStorage.getItem(key));if(pos?.length===2&&pos.every(Number.isFinite))place(pos[0],pos[1])}catch{}
   document.querySelectorAll('.lab-window').forEach(p=>p.classList.toggle('front',p===panel));fit();
  };
 }
@@ -67,14 +99,14 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
  }
  for(const input of [element,oxidant,reductant])input.oninput=renderInfo;
  function renderActions(){
-  const s=get(),viewer='seat' in s?s.seat:s.currentPlayer;
+  const s=get(),viewer='seat' in s?s.seat:(s.pendingDefense?.player??s.currentPlayer);
   const list=availableActions(s,viewer);
   actions.replaceChildren();
   if(!list.length){actions.textContent=s.winner!==null?'本局已结束':'等待当前玩家行动';return}
   const hand=s.hands[viewer];
   let row:HTMLElement,last:number;
   for(const a of list){
-   if(!row||a.index!==last){
+   if(!row||a.index!==last||a.type==='bomb'){
     row=node('article');actions.append(row);last=a.index;
     if(a.index!=null&&Array.isArray(hand)){
      const c=hand[a.index];

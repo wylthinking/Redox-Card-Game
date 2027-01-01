@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
 // The compiled server and browser modules are siblings in dist/.
 // Public URLs stay at the site root. Never expose the server modules.
-const scripts = ['/game.js','/account-ui.js','/panels.js','/records.js','/engine.js','/chem-data.js','/transport.js'];
+const scripts = ['/game.js','/account-ui.js','/panels.js','/records.js','/number-wheel.js','/hand-view.js','/motion.js','/solution-motion.js','/bomb.js','/card-study.js','/card-fx.js','/reaction-fx.js','/engine.js','/chem-data.js','/transport.js'];
 const assets = new Map<string, URL>([
   ['/',new URL('../index.html',import.meta.url)],
   ['/index.html',new URL('../index.html',import.meta.url)],

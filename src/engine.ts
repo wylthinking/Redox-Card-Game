@@ -1,3 +1,4 @@
+import {bombPair,BOMB_COST,canBlock,consumePair,changeValences} from './bomb.js';
 import type {LogRecord,PublicState,Card,Choice,Chooser,Config,EngineIntent,GameState,Species,TemplateCard,Environment,Reaction} from './types.js';
 import {round2,SPECIES_DB,SPECIAL_REACTIONS,MANUAL_ONLY_SPECIES,TEMPLATE_COUNTS,TEMPLATE_WHITELIST,FORMULA_TEMPLATE,UTILITY_CARDS,REDOX_REACTIONS,URANIUM_SPECIES,speciesFor,templateForFormula,ELEMENT_ORDER} from './chem-data.js';
 
@@ -50,7 +51,7 @@ export function switchEnvironment(state,key,value){
  return setEnvironment(state,env.ph,env.atmosphere);
 }
 export function setEnvironment(state,ph,atmosphere){
- if(!state.envSwitchAvailable)return false;
+ if(!state.envSwitchAvailable||state.pendingDefense)return false;
  state.env.ph=ph==='base'?'base':'acid';
  state.env.atmosphere=atmosphere==='inert'?'inert':'air';
  state.envSwitchAvailable=false;
@@ -76,7 +77,7 @@ const BASE_STABLE_FORMS:Record<string,[string,number]>={
  'Al3+':['Al(OH)4-',1],'Zn2+':['Zn(OH)4^2-',1],
  'SO2':['SO3^2-',1],'H2S':['S2-',1],'Cr2O7^2-':['CrO4^2-',2]
 };
-function stableForm(state:{env:Environment},formula:string):[string,number]{
+export function stableForm(state:{env:Environment},formula:string):[string,number]{
  let [target,factor]=SPECIAL_REACTIONS[formula]||[formula,1];
  if(state.env.ph==='base'&&BASE_STABLE_FORMS[target]){
   const [base,ratio]=BASE_STABLE_FORMS[target];
@@ -205,7 +206,7 @@ export function resolveChain(state:GameState,{passive=false,chooser,playedMol,pl
 function passDraw(state,fromPlayer,count){let remaining=Math.max(0,Math.floor(count)),player=(fromPlayer+state.direction+state.hands.length)%state.hands.length,report=[],visited=new Set();while(remaining>0&&!visited.has(player)){visited.add(player);const taken=Math.min(5,remaining);const drawn=drawCards(state,player,taken);report.push({player,count:drawn});if(drawn)log(state,'draw','玩家 '+(player+1)+' 抽取 '+drawn+' 张牌。');remaining-=taken;player=(player+state.direction+state.hands.length)%state.hands.length}return report}
 function checkWinner(state,p){if(state.hands[p].length===0){state.winner=p;log(state,'win',`玩家 ${p+1} 手牌清空，获得胜利。`);return true}return false}
 export function playCard(state:GameState,player:number,cardId:string,mol=1,{chooser}:{chooser?:Chooser}={}){
- if(state.currentPlayer!==player||state.winner!==null||state.pendingUranium)throw Error('当前无法出牌');
+ if(state.currentPlayer!==player||state.winner!==null||state.pendingDefense||state.pendingUranium)throw Error('当前无法出牌');
  const hand=state.hands[player],index=hand.findIndex(c=>c.id===cardId);
  if(index<0)throw Error('手牌不存在');
  const card=hand[index];
@@ -232,8 +233,95 @@ export function playCard(state:GameState,player:number,cardId:string,mol=1,{choo
  return {...chain,penalty};
 }
 
+export function playBomb(s:GameState,a:EngineIntent & {type:'bomb'}){
+ const p=a.player;
+ if(s.winner!==null||s.pendingUranium||s.pendingDefense||s.envSwitchAvailable||s.currentPlayer!==p||s.actionPoints<BOMB_COST)
+  throw Error('王炸需要在本人出牌阶段拥有 2.00 mol 额度');
+ consumePair(s,p,a);
+ s.actionPoints=round2(s.actionPoints-BOMB_COST);
+ const uranium=s.uraniumEffects.some(e=>e.remaining>0)||s.uraniumTurns.some(n=>n>0);
+ const zones:Record<string,number>={},consumed:Record<string,number>={};
+ for(const area of ['solution','gases','solids'] as const){
+  zones[area]=0;
+  for(const card of s[area].splice(0)){
+   const f=card.species.formula;
+   zones[area]=round2(zones[area]+card.mol);
+   consumed[f]=round2((consumed[f]||0)+card.mol);
+  }
+ }
+ s.oxideCarry={};
+ log(s,'utility','王炸 · 加钠 + 通氟，清空溶液 '+zones.solution+'、气体 '+zones.gases+'、沉淀 '+zones.solids+' mol。全员摸 1 张。'+(uranium?'铀效果生效。':''),
+  {playedCard:'王炸',playedMol:BOMB_COST,consumed,reward:0,electronTransfer:0,bomb:{kind:'clear',zones,uranium}});
+ // Everyone draws before anyone's valence changes, including the initiator.
+ for(let i=0;i<s.hands.length;i++)utilityDraw(s,'王炸',i,1);
+ if(uranium)for(let i=0;i<s.hands.length;i++){
+  for(const bomb of changeValences(s,i)){
+   if(bomb.kind!=='valence')continue;
+   const desc=bomb.reason?'跳过 · '+bomb.reason:bomb.from+' '+bomb.before+' → '+bomb.to+' '+bomb.after+' mol';
+   log(s,'utility','王炸 · 铀'+(bomb.direction==='max'?'升价':'降价')+' · '+desc,
+    {privatePlayer:i,player:i,actor:s.players[i].name,playedCard:'王炸',bomb,reward:0,electronTransfer:0});
+  }
+ }
+ if(!checkWinner(s,p))advanceTurn(s);
+ return {endTurn:true,reward:0,electronTransfer:0};
+}
+function utilityDraw(s:GameState,source:string,target:number,n:number){
+ const count=drawCards(s,target,n);
+ log(s,'draw',source+' · 玩家 '+(target+1)+' 摸 '+count+' 张。',{utility:true,playedCard:source,bomb:{kind:'draw',target,count,source}});
+ return {player:target,count};
+}
+function startDraws(s:GameState,utilityIndex:number,kind:string,n:number,global=false,burst=false){
+ const rest:{player:number;count:number}[]=[];
+ const source=s.currentPlayer,size=s.hands.length;
+ for(let step=1;step<=size&&n>0;step++){
+  const player=(source+step*s.direction+size)%size;
+  if(global&&player===source&&!burst&&s.hands[source].length===1)continue;
+  const count=global?1:Math.min(5,n);
+  rest.push({player,count});n-=count;
+ }
+ s.pendingDefense={kind,utilityIndex,global,burst,rest,dealt:[],player:-1,count:0};
+ return continueDraws(s);
+}
+function continueDraws(s:GameState){
+ const q=s.pendingDefense,p=s.currentPlayer;
+ while(q.rest.length){
+  const next=q.rest.shift();
+  if(canBlock(q.kind,p,next.player,s.hands[next.player])){
+   Object.assign(q,next);
+   return {requiresChoice:'defense',penalty:q.dealt};
+  }
+  q.dealt.push(utilityDraw(s,q.kind,next.player,next.count));
+ }
+ s.pendingDefense=null;
+ return finishUtility(s,p,q.utilityIndex,{penalty:q.dealt,burst:q.burst,playedCard:q.kind});
+}
+export function answerDefense(s:GameState,a:EngineIntent & {type:'block'|'accept-draw'}){
+ const q=s.pendingDefense,target=a.player;
+ if(!q||s.winner!==null||q.player!==target||!canBlock(q.kind,s.currentPlayer,target,s.hands[target]))throw Error('当前无法抵挡');
+ const block=a.type==='block';
+ if(block)consumePair(s,target,a);
+ log(s,'utility','玩家 '+(target+1)+(block?' 王炸抵挡 ':' 接受 ')+q.kind+' 的 '+q.count+' 张加牌。',{
+  player:target,actor:s.players[target].name,playedCard:block?'王炸抵挡':q.kind,reward:0,electronTransfer:0,
+  bomb:{kind:block?'block':'accept',source:q.kind,target,count:q.count}});
+ if(block){
+  if(!q.global)q.rest=[];
+  if(!s.hands[target].length&&!q.burst){
+   // Finish the already played utility exactly once, without advancing.
+   s.pendingDefense=null;
+   discardUtility(s,s.currentPlayer,q.utilityIndex);
+   checkWinner(s,target);
+   return {winner:target};
+  }
+ }else q.dealt.push(utilityDraw(s,q.kind,target,q.count));
+ return continueDraws(s);
+}
+function discardUtility(state:GameState,player:number,index:number){
+ const [removed]=state.hands[player].splice(index,1);
+ state.discard.push({id:uid(),templateType:'UTILITY',templateName:removed.species.formula});
+}
+
 export function playUtility(state:GameState,player:number,index:number){
- if(state.currentPlayer!==player||state.winner!==null||state.pendingUranium||
+ if(state.currentPlayer!==player||state.winner!==null||state.pendingDefense||state.pendingUranium||
     state.hands[player][index]?.templateType!=='UTILITY')throw Error('功能牌操作无效');
  if(state.actionPoints<1)throw Error('功能牌需要 1.00 mol 行动额度');
  state.actionPoints=round2(state.actionPoints-1);
@@ -254,9 +342,9 @@ export function playUtility(state:GameState,player:number,index:number){
    consumed[f]=round2((consumed[f]||0)+c.mol);
    state.discard.push({id:uid(),templateType:c.templateType,templateName:c.templateName});
   }
-  const penalty=passDraw(state,player,Math.floor(mol)*(kind==='洗气'?2:1));
+  const count=Math.floor(mol)*(kind==='洗气'?2:1);
   log(state,'utility',kind+'清除 '+mol.toFixed(2)+' mol，按溢出规则抽牌。',{...detail,consumed});
-  return finishUtility(state,player,index,{penalty});
+  return startDraws(state,index,kind,count);
  }
  if(kind==='逆转'){
   state.direction*=-1;
@@ -274,19 +362,18 @@ export function playUtility(state:GameState,player:number,index:number){
   return {requiresChoice:'uranium',elements};
  }
  if(kind==='通氟'||kind==='加钠'){
-  const last=hand.length===1;
+
   transformAll(state,kind==='通氟'?'max':'min');
   normalizeSpeciesForEnvironment(state);
   const burst=solutionMol(state)>MAX_SOLUTION_MOL;
-  for(let p=0;p<state.hands.length;p++)if(burst||!last||p!==player)drawCards(state,p,1);
+
   log(state,'utility',kind+'已改变场上价态，未获胜玩家各抽 1 张并结束当前回合。');
-  return finishUtility(state,player,index,{burst,playedCard:kind});
+  return startDraws(state,index,kind,state.hands.length,true,burst);
  }
  return finishUtility(state,player,index,{});
 }
 function finishUtility(state:GameState,player:number,index:number,result){
- const [removed]=state.hands[player].splice(index,1);
- state.discard.push({id:uid(),templateType:'UTILITY',templateName:removed.species.formula});
+ discardUtility(state,player,index);
  if(result.burst&&checkOverflow(state,'功能牌转换',{utility:true,playedCard:result.playedCard}))return result;
  if(checkWinner(state,player))return {...result,winner:player};
  advanceTurn(state);
@@ -310,13 +397,18 @@ export function chooseUraniumTarget(state:GameState,player:number,handIndex:numb
  state.pendingUranium=null;
  return finishUtility(state,player,utilityIndex,{ok:true});
 }
-export function advanceTurn(state:GameState){if(state.winner!==null||state.pendingUranium)return;state.turn++;state.currentPlayer=(state.currentPlayer+state.direction+state.hands.length)%state.hands.length;if(state.currentPlayer===0)state.round++;state.actionPoints=BASE_ACTION_POINTS;state.burstTriggered=false;state.envSwitchAvailable=true;normalizeSpeciesForEnvironment(state);for(const effect of [...state.uraniumEffects]){if(effect.skipFirst){effect.skipFirst=false;continue}effect.remaining--;if(effect.remaining<=0){const card=state.hands[effect.player].find(c=>c.id===effect.cardId);if(card){card.species=effect.original.species;card.templateName=effect.original.templateName;card.mol=Math.min(card.mol,effect.original.mol)}state.uraniumEffects.splice(state.uraniumEffects.indexOf(effect),1);state.uraniumTurns[effect.player]=0;log(state,'utility','铀牌跃迁效果到期，物种恢复。')}}for(const effect of state.uraniumEffects)state.uraniumTurns[effect.player]=effect.remaining;if(state.env.atmosphere==='air'){const result=resolveChain(state,{passive:true});if(result.events.length)log(state,'passive','空气氛围触发被动氧化，未计入行动奖励。')}}
-export function endTurn(state){if(state.pendingUranium)throw Error('请先选择铀目标');log(state,'end','结束回合');advanceTurn(state);return state.currentPlayer}
+export function advanceTurn(state:GameState){if(state.winner!==null||state.pendingDefense||state.pendingUranium)return;state.turn++;state.currentPlayer=(state.currentPlayer+state.direction+state.hands.length)%state.hands.length;if(state.currentPlayer===0)state.round++;state.actionPoints=BASE_ACTION_POINTS;state.burstTriggered=false;state.envSwitchAvailable=true;normalizeSpeciesForEnvironment(state);for(const effect of [...state.uraniumEffects]){if(effect.skipFirst){effect.skipFirst=false;continue}effect.remaining--;if(effect.remaining<=0){const card=state.hands[effect.player].find(c=>c.id===effect.cardId);if(card){card.species=effect.original.species;card.templateName=effect.original.templateName;card.templateType=TEMPLATE_COUNTS.element[card.templateName]?'ELEMENT':'COMPOUND';card.mol=Math.min(card.mol,effect.original.mol)}state.uraniumEffects.splice(state.uraniumEffects.indexOf(effect),1);state.uraniumTurns[effect.player]=0;log(state,'utility','铀牌跃迁效果到期，物种恢复。')}}for(const effect of state.uraniumEffects)state.uraniumTurns[effect.player]=effect.remaining;if(state.env.atmosphere==='air'){const result=resolveChain(state,{passive:true});if(result.events.length)log(state,'passive','空气氛围触发被动氧化，未计入行动奖励。')}}
+export function endTurn(state){if(state.pendingDefense||state.pendingUranium)throw Error('请先完成待选操作');log(state,'end','结束回合');advanceTurn(state);return state.currentPlayer}
 export function checkWin(state,player){return checkWinner(state,player)}
 
 export function serializeGameState(state){return JSON.stringify(state)}
 export function deserializeGameState(serialized:string|GameState):GameState{const state=typeof serialized==='string'?JSON.parse(serialized):serialized;if(!state||!Array.isArray(state.hands)||!Array.isArray(state.players))throw Error('无效的对局状态');return state}
-export function dispatchIntent(state:GameState,intent:EngineIntent){const next=deserializeGameState(serializeGameState(state));let result;switch(intent.type){case 'set-environment':result=setEnvironment(next,intent.ph,intent.atmosphere);break;case 'play-card':result=playCard(next,intent.player,intent.cardId,intent.mol);break;case 'play-utility':result=playUtility(next,intent.player,intent.index);break;case 'uranium-target':result=chooseUraniumTarget(next,intent.player,intent.handIndex);break;case 'end-turn':result=endTurn(next);break;default:throw Error("未知动作意图")}return {state:next,result}}
+export function dispatchIntent(state:GameState,intent:EngineIntent){const next=deserializeGameState(serializeGameState(state));let result;
+ if(next.pendingDefense&&intent.type!=='block'&&intent.type!=='accept-draw')throw Error('等待王炸抵挡决定');
+ switch(intent.type){
+ case 'bomb':result=playBomb(next,intent);break;
+ case 'block':case 'accept-draw':result=answerDefense(next,intent);break;
+ case 'set-environment':result=setEnvironment(next,intent.ph,intent.atmosphere);break;case 'play-card':result=playCard(next,intent.player,intent.cardId,intent.mol);break;case 'play-utility':result=playUtility(next,intent.player,intent.index);break;case 'uranium-target':result=chooseUraniumTarget(next,intent.player,intent.handIndex);break;case 'end-turn':result=endTurn(next);break;default:throw Error("未知动作意图")}return {state:next,result}}
 
 const partners=new Map<string,Reaction[]>();
 for(const r of REDOX_REACTIONS)for(const f of [r.oxidant,r.reductant]){
@@ -378,10 +470,16 @@ export function chooseAIEnvironment(state:GameState,player:number):Environment{
  const options:Environment[]=[{ph:state.env.ph,atmosphere:state.env.atmosphere},{ph:current?'acid':'base',atmosphere:state.env.atmosphere},{ph:state.env.ph,atmosphere:state.env.atmosphere==='air'?'inert':'air'}];
  const scored=options.map(option=>{let score=0;if(option.ph==='acid')score+=state.solution.some(c=>c.species.formula.includes('MnO4')||c.species.formula.includes('Cr2O7'))?4:0;if(option.atmosphere==='inert')score+=state.solution.length>5?3:0;return {option,score}}).sort((a,b)=>b.score-a.score);return scored[0].option;
 }
-type AIAction={index:number;score:number}&({type:'utility'}|{type:'card';mol:number});
+type AIAction={index:number;score:number}&({type:'bomb';sodiumId:string;fluorineId:string}|{type:'utility'}|{type:'card';mol:number});
 export function* aiCandidates(state:GameState,player:number):Generator<AIAction>{
  const amounts=boardAmounts(state),capacity=solutionMol(state);
  const seen=new Set<string>();
+ const pair=bombPair(state.hands[player]);
+ if(pair&&!state.envSwitchAvailable&&state.actionPoints>=BOMB_COST){
+  const exposed=state.hands.some((h,i)=>i!==player&&h.length<=2);
+  const score=10+Math.min(15,capacity)+state.solids.length+state.gases.length+(exposed?6:0);
+  yield {type:'bomb',...pair,index:-1,score};
+ }
  for(const [index,card] of state.hands[player].entries()){
   const key=card.species.formula+':'+card.mol;
   if(seen.has(key))continue;
@@ -404,7 +502,7 @@ export function chooseAIAction(state:GameState,player:number){
  let best:AIAction|null=null;
  for(const action of aiCandidates(state,player)){
   if(!best||action.score>best.score||(action.score===best.score&&action.type==='card'&&
-     (best.type==='utility'||action.mol>best.mol)))best=action;
+     (best.type!=='card'||action.mol>best.mol)))best=action;
  }
  return best;
 }
@@ -412,17 +510,27 @@ export function aiTakeTurn(state,player){
  if(state.currentPlayer!==player)throw Error('AI回合顺序错误');
  let env={ph:state.env.ph,atmosphere:state.env.atmosphere},actions=[],guard=0;
  if(state.envSwitchAvailable){env=chooseAIEnvironment(state,player);setEnvironment(state,env.ph,env.atmosphere)}
- while(state.currentPlayer===player&&state.winner===null&&state.actionPoints>=.01&&guard++<20){
+ while(!state.pendingDefense&&state.currentPlayer===player&&state.winner===null&&state.actionPoints>=.01&&guard++<20){
   const action=chooseAIAction(state,player);if(!action)break;
-  let result=action.type==='utility'?playUtility(state,player,action.index):playCard(state,player,state.hands[player][action.index].id,action.mol);
+  let result:any=action.type==='bomb'?playBomb(state,{...action,player}):action.type==='utility'?playUtility(state,player,action.index):playCard(state,player,state.hands[player][action.index].id,action.mol);
   if(result?.requiresChoice==='uranium'){const target=result.elements?.[0]?.i;if(Number.isInteger(target))result=chooseUraniumTarget(state,player,target);else break}
   actions.push({action,result});
  }
- if(state.currentPlayer===player&&state.winner===null)advanceTurn(state);
+ while(state.pendingDefense&&state.players[state.pendingDefense.player].isAI){
+  answerDefense(state,defenseIntent(state));
+ }
+ if(!state.pendingDefense&&state.currentPlayer===player&&state.winner===null)advanceTurn(state);
  return {actions,environment:env};
 }
 
+function defenseIntent(s:GameState):EngineIntent & {type:'block'|'accept-draw'}{
+ const {player,count,global}=s.pendingDefense,hand=s.hands[player];
+ const pair=bombPair(hand);
+ const score=count*3+(global?0:2)+(hand.length<=4?8:0);
+ return pair&&score>=5?{type:'block',player,...pair}:{type:'accept-draw',player};
+}
 export function nextAIIntent(state:GameState,steps=0):EngineIntent{
+ if(state.pendingDefense)return defenseIntent(state);
  const player=state.currentPlayer;
  if(state.pendingUranium){
   const handIndex=state.hands[player].findIndex(c=>uraniumElement(c));
@@ -431,13 +539,14 @@ export function nextAIIntent(state:GameState,steps=0):EngineIntent{
  if(state.envSwitchAvailable)return {type:'set-environment',...chooseAIEnvironment(state,player)};
  const action=steps<20&&state.actionPoints>=.01?chooseAIAction(state,player):null;
  if(!action)return {type:'end-turn'};
+ if(action.type==='bomb')return {type:'bomb',player,sodiumId:action.sodiumId,fluorineId:action.fluorineId};
  if(action.type==='utility')return {type:'play-utility',player,index:action.index};
  return {type:'play-card',player,cardId:state.hands[player][action.index].id,mol:action.mol};
 }
 
 export type TableView=GameState|PublicState;
 export type TableAction={
- type:'card'|'utility'|'env'|'end'|'target'; label:string;reason?:string;
+ type:'card'|'utility'|'env'|'end'|'target'|'bomb'|'block'|'accept-draw'; label:string;reason?:string;
  index?:number;mol?:number;env?:Environment;
 };
 export function uraniumElement(card:Card){
@@ -447,7 +556,10 @@ export function uraniumElement(card:Card){
 // Only read the viewer's own hand. All button actions still pass through dispatch.
 export function availableActions(s:TableView,viewer:number):TableAction[]{
  const hand=s.hands[viewer];
- if(s.winner!==null||viewer!==s.currentPlayer||s.players[viewer].isAI||!Array.isArray(hand))return [];
+ if(s.winner!==null||s.players[viewer].isAI||!Array.isArray(hand))return [];
+ if(s.pendingDefense)return s.pendingDefense.player===viewer?[
+  {type:'block',label:'王炸抵挡'},{type:'accept-draw',label:'接受 '+s.pendingDefense.count+' 张'}]:[];
+ if(viewer!==s.currentPlayer)return [];
  const rows:TableAction[]=[];
  if(s.pendingUranium){
   hand.forEach((card,index)=>{
@@ -461,6 +573,7 @@ export function availableActions(s:TableView,viewer:number):TableAction[]{
    rows.push({type:'env',env:{ph,atmosphere},label:(ph==='acid'?'极酸':'极碱')+' · '+(atmosphere==='air'?'空气':'稀有气体')});
  }else rows.push({type:'env',label:'切换环境',reason:'本回合已确认'});
  const wait=s.envSwitchAvailable?'请先确认环境':'';
+ if(bombPair(hand))rows.push({type:'bomb',label:'打出王炸 · 2.00 mol',reason:wait||(s.actionPoints<BOMB_COST?'额度不足':'')});
  const amounts=boardAmounts(s),capacity=solutionMol(s);
  hand.forEach((card,index)=>{
   if(card.templateType==='UTILITY'){

@@ -24,10 +24,10 @@ export function recordsCSV(records:LogRecord[],name:(i:number)=>string){
  const rows:unknown[][]=[['回合','轮次','时间','出牌者','动作','牌','出牌(mol)','环境',
   ...halfColumns.map(c=>'氧化'+c),...halfColumns.map(c=>'还原'+c),
   '总方程式','ΔE(V)','groups','每组电子数','转移电子(mol)','奖励(mol)','总消耗(mol)',
-  '消耗明细(mol)','生成明细(mol)','爆仓','被动','功能牌','记录']];
+  '消耗明细(mol)','生成明细(mol)','爆仓','被动','功能牌','组合与抽牌明细','记录']];
  for(const r of [...records].reverse())rows.push([r.turn,r.round,r.time,actorName(r,name),r.type,r.playedCard,r.playedMol?.toFixed(2),
   environmentName(r.env),...halfValues(r.oxHalf),...halfValues(r.redHalf),r.totalEquation,r.deltaE,r.groups,r.n,
-  r.electronTransfer?.toFixed(2),r.reward?.toFixed(2),r.totalConsumed?.toFixed(2),amounts(r.consumed),amounts(r.produced),!!r.burst,!!r.passive,!!r.utility,r.text]);
+  r.electronTransfer?.toFixed(2),r.reward?.toFixed(2),r.totalConsumed?.toFixed(2),amounts(r.consumed),amounts(r.produced),!!r.burst,!!r.passive,!!r.utility,r.bomb?JSON.stringify(r.bomb):'',r.text]);
  return '\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
 }
 export function exportCSV(records:LogRecord[],name:(i:number)=>string){

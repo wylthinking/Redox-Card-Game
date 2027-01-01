@@ -1,3 +1,5 @@
+import {bombPair} from './dist/bomb.js';
+import {createGame,makeCard,playCard,uraniumElement} from './dist/engine.js';
 import {recordsCSV} from './dist/records.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -6,7 +8,7 @@ import {withServer} from './test-server.mjs';
 await withServer(async origin=>{
  const api=origin+'/api/rooms';
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
- for(const path of ['index.html','style.css','game.js','account-ui.js','panels.js','records.js','engine.js','transport.js','chem-data.js']){
+ for(const path of ['index.html','style.css','game.js','account-ui.js','panels.js','bomb.js','card-study.js','records.js','engine.js','transport.js','chem-data.js']){
   const asset=await fetch(origin+'/'+path);
   assert.equal(asset.status,200);
   assert(asset.headers.get('content-type').startsWith('text/'+(path.endsWith('js')?'javascript':path.split('.')[1])));
@@ -150,6 +152,8 @@ await withServer(async origin=>{
    assert.equal(view.state.currentPlayer,1);assert.equal(view.state.hands[0].length,9);
    assert.equal(view.state.uraniumTurns[0],5);
    const streamB=await stream(peer),other=await streamB.next();
+   assert.deepEqual(view.state.ownUranium,[{cardId:target.id,remaining:5}]);
+   assert.deepEqual(other.state.ownUranium,[]);
    assert(!JSON.stringify(other).includes(target.id));
    assert(!other.state.logs.some(l=>l.text.includes('跃迁为')));
    assert(!recordsCSV(other.state.logs,()=> 'B').includes('跃迁为'));
@@ -161,4 +165,79 @@ await withServer(async origin=>{
   await post(path+'/leave',{},host);await streamA.close();
  }
  assert(testedUranium);console.log('联机铀选择、额度和隐私通过');
+ // Exercise both combo paths against the real HTTP / SSE service. No test
+ // hooks on the server. Select a deal with the cards needed for each path.
+ const env={type:'env',ph:'acid',atmosphere:'inert'};
+ let active=false,defended=false;
+ for(let attempt=0;attempt<180&&(!active||!defended);attempt++){
+  const host=await post('',{...env,playerCount:2,aiCount:0,initialHand:25,nickname:'A'},null,201);
+  const path='/'+host.code,peer=await post(path+'/join',{nickname:'B'});
+  for(const m of [host,peer])await post(path+'/ready',{ready:true},m);
+  await post(path+'/start',{},host);
+  const A=await stream(host),B=await stream(peer);
+  try{
+   let a=await A.next(),b=await B.next();
+   const send=async(who,intent,status=200)=>{
+    await post(path+'/action',{...intent,revision:a.revision},who,status);
+    if(status!==200)return;
+    a=await A.next();b=await B.next();
+    assert.equal(a.revision,b.revision);assert.equal(a.state.deckCount,b.state.deckCount);
+    assert.deepEqual(a.state.hands[1],{count:b.state.hands[1].length});
+    assert.deepEqual(b.state.hands[0],{count:a.state.hands[0].length});
+    assert.deepEqual(a.state.logs.filter(r=>r.privatePlayer==null),b.state.logs.filter(r=>r.privatePlayer==null));
+   };
+   const hostHand=a.state.hands[0],other=b.state.hands[1];
+   const utility=(h,kind)=>h.find(c=>c.species.formula===kind);
+   const sodium=bombPair(hostHand),counter=bombPair(other);
+   const uranium=utility(other,'铀'),target=other.find(c=>uraniumElement(c));
+   const liquid=hostHand.find(c=>c.species.charge!==0),distill=utility(hostHand,'蒸馏');
+   if(!defended&&counter&&liquid&&distill){
+    await send(host,env);await send(host,{type:'playCard',cardId:liquid.id,mol:1});
+    await send(host,{type:'endTurn'});await send(peer,env);await send(peer,{type:'endTurn'});
+    await send(host,env);await send(host,{type:'utility',cardId:distill.id});
+    assert.equal(a.state.pendingDefense.player,1);assert.deepEqual(a.state.pendingDefense,b.state.pendingDefense);
+    const replay=await stream(peer);assert.deepEqual(await replay.next(),b);await replay.close();
+    const block={type:'block',...counter};
+    await send(host,block,409);
+    await send(peer,{...block,sodiumId:liquid.id},400);
+    await send(peer,block);
+    assert(!a.state.pendingDefense);assert.equal(a.state.currentPlayer,1);
+    assert.equal(a.state.deckCount,150);assert.equal(b.state.hands[1].length,23);
+    assert(a.state.logs.some(l=>l.bomb?.kind==='block'));
+    await send(peer,block,400);
+    defended=true;
+   }else if(!active&&sodium&&uranium&&target){
+    // Find a genuine two-card reaction which funds the 2 mol action.
+    let first,second;
+    const normal=hostHand.filter(c=>c.templateType!=='UTILITY');
+    outer:for(const x of normal)for(const y of normal){
+     if(x.id===y.id)continue;
+     const test=createGame(2,4,{atmosphere:'inert'});
+     test.hands[0]=[structuredClone(x),structuredClone(y),makeCard('Na+')];
+     playCard(test,0,x.id);test.actionPoints=1;playCard(test,0,y.id);
+     if(test.actionPoints>=2){first=x;second=y;break outer}
+    }
+    if(!first)continue;
+    const bomb={type:'bomb',...sodium};
+    await send(host,bomb,400);await send(host,env);await send(host,bomb,400);
+    await send(host,{type:'playCard',cardId:first.id,mol:1});await send(host,{type:'endTurn'});
+    await send(peer,env);await send(peer,{type:'utility',cardId:uranium.id});
+    await send(peer,{type:'uraniumChoice',cardId:target.id});
+    await send(host,env);await send(host,{type:'playCard',cardId:second.id,mol:1});
+    assert(a.state.actionPoints>=2);
+    const deck=a.state.deckCount,size=a.state.hands[0].length;
+    await send(host,{...bomb,sodiumId:target.id},400);
+    await send(host,bomb);
+    assert.equal(a.state.hands[0].length,size-1);assert.equal(a.state.deckCount,deck-2);
+    assert.equal(a.state.solution.length+a.state.gases.length+a.state.solids.length,0);
+    for(const v of [a,b]){
+     assert(v.state.logs.some(l=>l.bomb?.kind==='clear'&&l.bomb.uranium));
+     const changes=v.state.logs.filter(l=>l.bomb?.kind==='valence');
+     assert.equal(changes.length,2);assert(changes.every(l=>l.privatePlayer===v.state.seat));
+    }
+    active=true;
+   }
+  }finally{await post(path+'/leave',{},host);await A.close();await B.close()}
+ }
+ assert(active&&defended);console.log('联机王炸通过 · 真实反应赚取额度、铀变价隐私、抵挡重连、越权与重放拒绝');
 });
