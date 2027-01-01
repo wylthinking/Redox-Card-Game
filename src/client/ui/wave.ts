@@ -101,7 +101,12 @@ export function cancelTableWave(){finishTableWave?.()}
 export function playTableWave(kind:WaveKind,old:Layout){
  cancelTableWave();
  const arena=document.querySelector<HTMLElement>('.arena');
- const area=kind==='bomb'?viewport():arena.getBoundingClientRect();
+ if(kind!=='bomb'){
+  // The table already shows the normalized species. The pH wave is only a cue.
+  finishTableWave=playWave(kind,arena.getBoundingClientRect(),[],()=>{finishTableWave=undefined});
+  return;
+ }
+ const area=viewport();
  const ghosts=document.createElement('div');
  ghosts.className='wave-copies';ghosts.inert=true;ghosts.setAttribute('aria-hidden','true');
  const targets:WaveTarget[]=[];

@@ -1,21 +1,22 @@
-import {SPECIES_DB,TEMPLATE_WHITELIST} from '../shared/chem-data.ts';
+import {SPECIES_DB,TEMPLATE_WHITELIST,round2} from '../shared/chem-data.ts';
 import {REDOX_REACTIONS} from '../shared/half-reactions.ts';
 import {stableForm} from '../shared/engine.ts';
 import type {CombinedReaction,Phase,Species} from '../shared/types.ts';
 
 // REDOX_REACTIONS already passed combineHalfReactions → validateCombined (atoms and charge).
 // Keep the table's tie-break only within one colliding pair. Never search the board.
-type PairIndex=Map<string,Map<string,CombinedReaction>>;
+type PairIndex=Map<string,Map<string,CombinedReaction[]>>;
 const pairs:Record<Phase,PairIndex>={acid:new Map(),base:new Map()};
-for(const r of REDOX_REACTIONS){
+for(const r of [...REDOX_REACTIONS].sort((a,b)=>b.deltaE-a.deltaE||a.id.localeCompare(b.id))){
  const index=pairs[r.environment];
  for(const [a,b] of [[r.oxidant,r.reductant],[r.reductant,r.oxidant]]){
   if(!index.has(a))index.set(a,new Map());
-  const row=index.get(a),prior=row.get(b);
-  if(!prior||prior.deltaE<r.deltaE||(prior.deltaE===r.deltaE&&r.id.localeCompare(prior.id)<0))row.set(b,r);
+  const row=index.get(a);
+  if(!row.has(b))row.set(b,[]);
+  row.get(b).push(r);
  }
 }
-export const collisionPair=(ph:Phase,a:string,b:string)=>pairs[ph].get(a)?.get(b);
+export const collisionPair=(ph:Phase,a:string,b:string)=>pairs[ph].get(a)?.get(b)?.[0];
 const background=new Set(['H+','OH-','H2O']);
 const draw=Object.values(TEMPLATE_WHITELIST).flat().filter(f=>!background.has(f));
 const random=(min:number,max:number)=>min+Math.random()*(max-min);
@@ -28,12 +29,15 @@ class Particle {
  entering=false;
  formula='';
  state:Species['state']='aqueous';
- coefficient=1;
+ mol=1;
+ w=0;h=0;
+ ready=false;
  x=0;y=0;vx=0;vy=0;
 }
 export class ScenePhysics {
  readonly bodies=Array.from({length:16},()=>new Particle());
  private ticks=0;
+ private readonly oxideCarry=new Map<string,number>();
  private readonly moving:Particle[]=[];
  readonly env={ph:'acid' as Phase,atmosphere:'air' as const};
  width=0;height=0;w=0;h=0;
@@ -46,28 +50,56 @@ export class ScenePhysics {
   this.width=width;this.height=height;
   this.w=Math.min(width<550?62:86,width*.18,height*.16);
   this.h=Math.round(this.w*1.22);
+  for(const p of this.bodies)if(p.active)this.size(p);
  }
  clear(){
   for(const p of this.bodies)p.active=false;
   this.ticks=0;
+  this.oxideCarry.clear();
  }
- spawn(species:string,x:number,y:number,vx:number,vy:number,coef=1){
+ private size(p:Particle){
+  // A 1 mol card retains the base size. Keep traces readable and bound large stacks.
+  const scale=Math.sqrt(.5+.5*p.mol);
+  p.w=Math.min(this.w*scale,this.width*.38,this.height*.3);
+  p.h=Math.round(p.w*1.22);
+ }
+ private setSpecies(p:Particle,species:string,mol:number){
   const [formula,ratio]=stableForm(this,species);
-  if(background.has(formula))return;
+  let amount=round2(mol*ratio);
+  // Match the game bath: two hundredths of Ag+ or Cu+ form one of the oxide.
+  if(ratio===.5){
+   const units=Math.round(mol*100)+(this.oxideCarry.get(species)??0);
+   amount=Math.floor(units/2)/100;
+   this.oxideCarry.set(species,units%2);
+  }
+  p.active=amount>0;
+  p.formula=formula;p.state=SPECIES_DB[formula].state;p.mol=amount;
+  this.size(p);
+ }
+ setPhase(ph:Phase){
+  this.env.ph=ph;
+  for(const p of this.bodies){
+   if(!p.active)continue;
+   this.setSpecies(p,p.formula,p.mol);
+   this.contain(p);
+  }
+ }
+ spawn(species:string,x:number,y:number,vx:number,vy:number,mol=1){
+  if(background.has(species)||round2(mol)<=0)return;
   let p=this.bodies.find(b=>!b.active);
   if(!p){p=new Particle();this.bodies.push(p)}
-  p.active=true;p.entering=false;p.x=x;p.y=y;p.vx=vx;p.vy=vy;
-  p.formula=formula;p.state=SPECIES_DB[formula].state;p.coefficient=coef*ratio;
+  p.ready=false;p.entering=false;p.x=x;p.y=y;p.vx=vx;p.vy=vy;
+  this.setSpecies(p,species,round2(mol));
   return p;
  }
  // Union of visible collision rectangles. Sweep in x, merging the y intervals
  // in each strip. Only necessary at launch time, and only near capacity.
  coverage(){
   if(!this.width||!this.height)return 0;
-  const cards=this.bodies.filter(p=>p.active).sort((a,b)=>a.y-b.y);
+  const cards=this.bodies.filter(p=>p.active).sort((a,b)=>(a.y-a.h/2)-(b.y-b.h/2));
   const xs:number[]=[];
   for(const p of cards){
-   xs.push(Math.max(0,p.x-this.w/2),Math.min(this.width,p.x+this.w/2));
+   xs.push(Math.max(0,p.x-p.w/2),Math.min(this.width,p.x+p.w/2));
   }
   xs.sort((a,b)=>a-b);
   let area=0;
@@ -76,9 +108,9 @@ export class ScenePhysics {
    if(left===right||left<0||right>this.width)continue;
    let bottom=0;
    for(const p of cards){
-    if(p.x+this.w/2<=left||p.x-this.w/2>=right)continue;
-    const top=Math.max(bottom,p.y-this.h/2);
-    const end=Math.min(this.height,p.y+this.h/2);
+    if(p.x+p.w/2<=left||p.x-p.w/2>=right)continue;
+    const top=Math.max(bottom,p.y-p.h/2);
+    const end=Math.min(this.height,p.y+p.h/2);
     if(end<=top)continue;
     area+=(right-left)*(end-top);
     bottom=end;
@@ -88,13 +120,16 @@ export class ScenePhysics {
  }
  private launch(){
   if(!this.width||!this.height)return;
-  if(this.bodies.length*this.w*this.h>=coverageLimit*this.width*this.height&&this.coverage()>=coverageLimit)return;
+  const total=this.bodies.reduce((sum,p)=>sum+(p.active?p.w*p.h:0),0);
+  if(total>=coverageLimit*this.width*this.height&&this.coverage()>=coverageLimit)return;
   const direction=Math.random()<.5?1:-1;
   const species=draw[Math.floor(Math.random()*draw.length)];
-  const x=direction>0?-this.w/2:this.width+this.w/2;
-  const y=random(this.h/2,this.height-this.h/2);
+
   const speed=Math.min(this.w*80,this.width*random(3.6,4.8));
-  this.spawn(species,x,y,direction*speed,random(-160,160)).entering=true;
+  const p=this.spawn(species,0,0,direction*speed,random(-160,160));
+  p.x=direction>0?-p.w/2:this.width+p.w/2;
+  p.y=random(p.h/2,this.height-p.h/2);
+  p.entering=true;
  }
  private move(p:Particle){
   const gas=p.state==='gas',solid=p.state==='solid';
@@ -103,12 +138,12 @@ export class ScenePhysics {
   p.vx+=(Math.sign(p.vx)*coast-p.vx)*dt*(Math.abs(p.vx)>240?5:solid?2:.65);
   p.vy+=dt*(gas?-510:solid?790:-.25*p.vy);
   p.x+=dt*p.vx;p.y+=dt*p.vy;
-  if(p.entering&&p.x>=this.w/2&&p.x<=this.width-this.w/2)p.entering=false;
+  if(p.entering&&p.x>=p.w/2&&p.x<=this.width-p.w/2)p.entering=false;
   this.contain(p);
  }
  private contain(p:Particle){
-  const floor=this.height-this.h/2,ceiling=this.h/2;
-  const left=this.w/2,right=this.width-left;
+  const floor=this.height-p.h/2,ceiling=p.h/2;
+  const left=p.w/2,right=this.width-left;
   if(!p.entering&&(p.x<left||p.x>right)){
    p.x=p.x<left?left:right;
    if((p.x===left&&p.vx<0)||(p.x===right&&p.vx>0))p.vx*=-.74;
@@ -121,18 +156,36 @@ export class ScenePhysics {
  }
  private collide(a:Particle,b:Particle){
   const dx=b.x-a.x,dy=b.y-a.y;
-  const overlapX=this.w-Math.abs(dx),overlapY=this.h-Math.abs(dy);
+  const overlapX=(a.w+b.w)/2-Math.abs(dx),overlapY=(a.h+b.h)/2-Math.abs(dy);
   if(overlapX<=0||overlapY<=0)return;
-  const reaction=collisionPair(this.env.ph,a.formula,b.formula);
-  if(reaction){
+  if(a.formula===b.formula&&a.state===b.state){
+   const share=b.mol/(a.mol+b.mol);
+   a.x+=dx*share;a.y+=dy*share;
+   a.vx+=(b.vx-a.vx)*share;a.vy+=(b.vy-a.vy)*share;
+   a.mol=round2(a.mol+b.mol);
+   this.size(a);b.active=false;a.ready=false;
+   return;
+  }
+  const options=pairs[this.env.ph].get(a.formula)?.get(b.formula);
+  if(options)for(const reaction of options){
+   const ox=a.formula===reaction.oxidant?a:b,red=ox===a?b:a;
+   const groups=Math.min(ox.mol/reaction.oxidantCoef,red.mol/reaction.reductantCoef);
+   const usedOx=round2(groups*reaction.oxidantCoef),usedRed=round2(groups*reaction.reductantCoef);
+   if(!usedOx||!usedRed)continue;
    const x=(a.x+b.x)/2,y=(a.y+b.y)/2;
-   a.active=b.active=false;
+   ox.mol=round2(ox.mol-usedOx);red.mol=round2(red.mol-usedRed);
+   for(const p of [a,b]){
+    p.ready=false;p.active=p.mol>0;
+    if(p.active)this.size(p);
+   }
    this.flash(x,y);
-   // One token represents a term in the balanced equation, not a game card or mol.
    let sign=-1;
    for(const {species,coef} of reaction.products){
     if(background.has(species))continue;
-    this.spawn(species,x+sign*this.w*.51,y,sign*160,random(-100,100),coef);
+    const product=this.spawn(species,x,y,sign*160,random(-100,100),round2(groups*coef));
+    if(!product?.active)continue;
+    product.x+=sign*product.w*.51;
+    this.contain(product);
     sign=-sign;
    }
    return;
@@ -153,16 +206,18 @@ export class ScenePhysics {
   moving.length=0;
   for(const p of this.bodies)if(p.active){
    this.move(p);
-   if(!p.entering)moving.push(p);
+   p.ready=!p.entering;
+   if(p.ready)moving.push(p);
   }
   // Discard distant pairs early as the scene fills up.
-  moving.sort((a,b)=>a.x-b.x);
+  moving.sort((a,b)=>(a.x-a.w/2)-(b.x-b.w/2));
   for(let i=0;i<moving.length;i++){
    const a=moving[i];
-   for(let j=i+1;a.active&&j<moving.length;j++){
+   for(let j=i+1;a.ready&&a.active&&j<moving.length;j++){
     const b=moving[j];
-    if(b.x-a.x>=this.w)break;
-    if(b.active)this.collide(a,b);
+    if(!b.active||!b.ready)continue;
+    if(b.x-b.w/2>=a.x+a.w/2)break;
+    this.collide(a,b);
    }
   }
   // Dense contacts at the walls must not push resident cards offscreen.

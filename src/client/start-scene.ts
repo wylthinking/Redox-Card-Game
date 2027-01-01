@@ -28,15 +28,18 @@ export function initStartScene(){
    const el=nodes[i],p=world.bodies[i];
    if(el.hidden===p.active)el.hidden=!p.active;
    if(!p.active)continue;
-   if(el.dataset.formula!==p.formula||Number(el.dataset.coef)!==p.coefficient){
-    el.dataset.formula=p.formula;el.dataset.coef=String(p.coefficient);
+   if(el.dataset.formula!==p.formula||Number(el.dataset.mol)!==p.mol){
+    el.dataset.formula=p.formula;el.dataset.mol=p.mol.toFixed(2);
     el.className='scene-card '+p.state;
-    const label=(p.coefficient===1?'':p.coefficient+' ')+pretty(p.formula);
+    const label=pretty(p.formula);
     el.textContent=label;
-    el.style.fontSize=Math.min(world.w*.26,world.w*1.35/label.length)+'px';
+    const amount=document.createElement('small');
+    amount.textContent=el.dataset.mol+' mol';el.append(amount);
+    el.style.width=p.w+'px';el.style.height=p.h+'px';
+    el.style.fontSize=Math.min(p.w*.26,p.w*1.35/label.length)+'px';
    }
    const tilt=Math.max(-13,Math.min(13,p.vx*.028));
-   el.style.transform='translate3d('+(p.x-world.w/2)+'px,'+(p.y-world.h/2)+'px,0) rotate('+tilt+'deg)';
+   el.style.transform='translate3d('+(p.x-p.w/2)+'px,'+(p.y-p.h/2)+'px,0) rotate('+tilt+'deg)';
   }
  }
  function tick(now:number){
@@ -66,7 +69,6 @@ export function initStartScene(){
  function resize(){
   finishWave?.();
   world.resize(innerWidth,innerHeight);
-  layer.style.setProperty('--pw',world.w+'px');layer.style.setProperty('--ph',world.h+'px');
   for(const el of nodes)delete el.dataset.formula;
   sync();
  }
@@ -78,21 +80,21 @@ export function initStartScene(){
   for(const button of phButtons)button.disabled=true;
   const done=()=>{
    finishWave=undefined;
-   reset();
    for(const button of phButtons)button.disabled=false;
    if(kind==='bomb'){
+    reset();
     clear.querySelector('span').textContent='已清场';
     hold=window.setTimeout(()=>{
      hold=0;clear.disabled=false;clear.querySelector('span').textContent='王炸';sync();
     },4000);
    }else{
-    world.env.ph=kind;
+    world.setPhase(kind);paint();
     clear.disabled=!!hold;
    }
    sync();
   };
   if(motionLevel()==='off'){done();return}
-  const targets=nodes.flatMap((node,i)=>node.hidden?[]:[{
+  const targets=kind!=='bomb'?[]:nodes.flatMap((node,i)=>node.hidden?[]:[{
    rect:node.getBoundingClientRect(),
    hit:()=>{world.bodies[i].active=false;node.hidden=true}
   }]);

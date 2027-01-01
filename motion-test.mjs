@@ -195,7 +195,9 @@ export async function testCardPanel({js,click,type,send,wait}){
   const board=document.querySelector('.arena').getBoundingClientRect();
   const wave=document.querySelector('.sweep.base').getBoundingClientRect();
   return Math.abs(wave.top-board.top)<1&&Math.abs(wave.bottom-board.bottom)<1&&
-   !!document.querySelector('.wave-copies [data-formula="Fe2+"]');
+   !document.querySelector('.wave-copies,.arena.sweeping')&&
+   !!document.querySelector('#solid-cards [data-formula="Fe(OH)2"]')&&
+   !!document.querySelector('#solution-cards [data-formula="Na+"]');
  })()`));
  await wait("!document.querySelector('.sweep')");
  assert(await js("!!document.querySelector('#solid-cards [data-formula=\"Fe(OH)2\"]')&&!!document.querySelector('#solution-cards [data-formula=\"Na+\"]')"));
@@ -288,11 +290,12 @@ export async function testMenu({js,click,send,wait}){
  await js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
  // Fix two visible cards at opposite ends to check the actual front, independently
  // of the current random deal. All subsequent frames use the real scene callbacks.
- for(const kind of ['base','bomb','acid']){
+ for(const kind of ['base','acid','bomb']){
   await wait(active+'>=2');
   const swept=await js(`(async()=>{
    const kind='${kind}',bomb=kind==='bomb';
    const cards=[...document.querySelectorAll('#particles .scene-card:not([hidden])')];
+   if(!cards.every(n=>n.querySelector('small')?.textContent===n.dataset.mol+' mol'))return false;
    const [near,far]=cards;
    const nearPos=bomb?'translate(52vw,45vh)':kind==='acid'?'translate(40vw,75vh)':'translate(40vw,10vh)';
    const farPos=kind==='base'?'translate(80vw,75vh)':'translate(4vw,6vh)';
@@ -310,12 +313,13 @@ export async function testMenu({js,click,send,wait}){
      if(layer.querySelector('.bomb-projectile'))return false;
      const r=front.getBoundingClientRect();
      if(!bomb&&(kind==='acid'?r.top:r.bottom)>0&&(kind==='acid'?r.top:r.bottom)<innerHeight)frontSeen=true;
+     if(!bomb&&cards.some(n=>n.hidden))return false;
      if(near.hidden&&!far.hidden)intermediate=true;
      if(far.hidden&&!near.hidden)return false;
     }
     await new Promise(requestAnimationFrame);
    }
-   return !layer.isConnected&&intermediate&&(bomb||frontSeen);
+   return !layer.isConnected&&(bomb?intermediate:frontSeen&&cards.every(n=>!n.hidden));
   })()`);
   assert(swept,'progressive contact: '+kind);
   if(kind==='bomb'){
@@ -329,18 +333,23 @@ await click('#theme-btn');await click('#sound-btn');
   const {ScenePhysics,collisionPair}=await import('/src/client/scene-physics.ts');
   const w=new ScenePhysics();w.resize(900,600);
   const active=()=>w.bodies.filter(p=>p.active);
-  // Keep the cadence test independent of random reactions and verify that the
-  // same first particle survives two 5 s boundaries and a pool expansion.
+  // Identical ions merge, so track total amount across launches instead of slot count.
   const spawn=w.spawn.bind(w),throws=[];
   let tick=0;
+  let launched;
   w.spawn=(formula,x,y,vx,vy)=>{
-   throws.push({formula,x,y,vx,tick});
-   return spawn('Na+',x,y,vx,vy);
+   const particle=spawn('Na+',x,y,vx,vy);
+   launched={formula,particle};
+   return particle;
   };
-  const survivor=spawn('Na+',340,240,30,0);
-  for(;tick<120*15;tick++)w.step();
+  spawn('Na+',340,240,30,0);
+  for(;tick<120*15;tick++){
+   launched=null;
+   w.step();
+   if(launched) throws.push({...launched.particle,formula:launched.formula,tick});
+  }
   const periodic=throws.length===30&&throws.every((p,i)=>p.tick===i*60);
-  const persistent=active().length===31&&survivor.active&&survivor.formula==='Na+';
+  const persistent=active().reduce((sum,p)=>sum+p.mol,0)===31;
   const varied=new Set(throws.map(p=>p.formula)).size>1&&new Set(throws.map(p=>p.y)).size>10;
   const fromEdges=throws.every(p=>p.x<0&&p.vx>0||p.x>w.width&&p.vx<0);
   w.spawn=spawn;
@@ -365,8 +374,8 @@ await click('#theme-btn');await click('#sound-btn');
   advance(150);
   const ceiling=find('SO2')?.y<60;
   advance(120);
-  const gasPair=find('Cl-')?.coefficient===2&&!!find('SO4^2-');
-  w.clear();w.spawn('Fe',450,220,0,0);w.spawn('Fe',450,340,0,0);advance(240);
+  const gasPair=find('Cl-')?.mol===2&&find('SO4^2-')?.mol===1;
+  w.clear();w.spawn('Fe',450,220,0,0);w.spawn('Cu',450,340,0,0);advance(240);
   const ys=w.bodies.filter(b=>b.active).map(b=>b.y).sort((a,b)=>a-b);
   const stacked=ys[1]>540&&ys[1]-ys[0]>95;
   w.spawn('Cl2',451,ys[0],0,0);advance(1);
@@ -375,11 +384,41 @@ await click('#theme-btn');await click('#sound-btn');
   const again=!!find('Fe3+');
   w.clear();w.spawn('Ag+',460,300,0,0);w.spawn('O2^2-',400,300,0,0);advance(150);
   const phases=find('Ag')?.y>540&&find('O2')?.y<60;
-  w.clear();w.env.ph='base';
-  return {persistent,periodic,varied,fromEdges,exact,overlap,clipped,stopped,resumed,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
+  w.clear();
+  const first=w.spawn('Na+',400,200,0,0,.37);
+  const prior=first.w;
+  w.spawn('Na+',405,200,0,0,.63);advance(1);
+  const merged=active().length===1&&first.mol===1&&first.w>prior;
+  w.spawn('Na+',401,200,0,0);advance(1);
+  const combined=find('Na+');
+  const larger=active().length===1&&combined.mol===2&&combined.w>w.w&&combined.h>w.h&&
+   Math.abs(w.coverage()*w.width*w.height-combined.w*combined.h)<.001;
+  w.clear();
+  w.spawn('Fe2+',400,300,0,0,1);
+  w.spawn('MnO4-',420,300,0,0,1);advance(1);
+  const partial=find('MnO4-')?.mol===.8&&find('Mn2+')?.mol===.2&&find('Fe3+')?.mol===1&&!find('Fe2+');
+  w.clear();
+  w.spawn('MnO4-',400,300,0,0,.01);
+  w.spawn('Fe2+',420,300,0,0,.37);advance(1);
+  const tiny=find('Fe2+')?.mol===.32&&find('Fe3+')?.mol===.05&&find('Mn2+')?.mol===.01&&!find('MnO4-');
+  w.clear();
+  w.spawn('MnO4-',420,300,0,0);w.spawn('Fe2+',400,300,0,0);
+  w.spawn('Na+',100,250,0,0,.37);w.spawn('Ag+',200,400,0,0);
+  w.spawn('Al3+',800,300,0,0);w.spawn('Zn2+',100,50,0,0);
+  w.setPhase('base');
+  const converted=active().length===6&&find('Fe(OH)2')?.state==='solid'&&find('Ag2O')?.mol===.5&&
+   find('Na+')?.mol===.37&&find('Al(OH)4-')?.state==='aqueous'&&find('Zn(OH)4^2-')?.state==='aqueous';
+  advance(1);
+  const potentials=collisionPair('acid','MnO4-','Fe2+').deltaE===.74&&
+   collisionPair('base','MnO4-','Fe(OH)2').deltaE===1.15&&
+   find('MnO4-')?.mol===.67&&find('MnO2')?.mol===.33&&find('Fe(OH)3')?.mol===1;
+  w.setPhase('acid');
+  const kept=find('Na+')?.mol===.37&&find('Ag2O')?.mol===.5;
+  w.clear();w.setPhase('base');
+  return {merged,larger,partial,tiny,converted,potentials,kept,persistent,periodic,varied,fromEdges,exact,overlap,clipped,stopped,resumed,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
    !!collisionPair('base','Fe(OH)2','CrO4^2-')};
  })()`);
  assert(Object.values(result).every(Boolean),JSON.stringify(result));
  await send('Emulation.clearDeviceMetricsOverride');
- console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 30 staggered throws in 15s, area union and 80% cutoff/resume, directional sweeps, bomb contact and 4s clear, gas/solid products and collisions');
+ console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 30 staggered throws in 15s, area union and 80% cutoff/resume, directional sweeps, bomb contact and 4s clear, gas/solid collisions, pH retention, stable forms, merge size and fractional redox');
 }
