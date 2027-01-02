@@ -16,7 +16,7 @@ export interface TemplateCard {
  templateType:'UTILITY'|'ELEMENT'|'COMPOUND';
  templateName:string;
 }
-export interface Card extends TemplateCard { species:Species; mol:number }
+export interface Card extends TemplateCard { species:Species; mol:number; uraniumRemaining?:number }
 interface Coefficients {
  environmentIon:string;
  environmentCoef:number;
@@ -86,16 +86,15 @@ export interface GameState {
  currentPlayer:number;direction:number;actionPoints:number;
  burstTriggered:boolean;burstCount:number;lastBurstPlayer:number|null;
  winner:number|null;round:number;envSwitchAvailable:boolean;
- uraniumTurns:number[];
- uraniumEffects:{cardId?:string;player:number;remaining:number;skipFirst:boolean}[];
+ uraniumUsedTurn?:number;
  turn:number;logs:RecordEvent[];
  pendingDefense?:DrawQueue|null;
- pendingUranium:{player:number;utilityIndex?:number}|null;
+ pendingUranium:{player:number;mode:'field'|'up'|'down';position?:number;firstId?:string;resume?:'bomb'|'continue'|'end'}|null;
  settings:Omit<Config,keyof Environment>;
  oxideCarry?:Record<string,number>;
 }
-export type PublicState=Omit<GameState,'hands'|'deck'|'discard'|'settings'|'pendingDefense'|'pendingUranium'|'uraniumEffects'|'oxideCarry'>&{
- pendingDefense?:Defense|null;ownUranium:{cardId:string;remaining:number}[];drawCounts:number[];seat:number;deckCount:number;hands:(Card[]|{count:number})[];pendingUranium:{player:number}|null;
+export type PublicState=Omit<GameState,'hands'|'deck'|'discard'|'settings'|'pendingDefense'|'pendingUranium'|'uraniumUsedTurn'|'oxideCarry'>&{
+ pendingDefense?:Defense|null;choiceSeat?:number;drawCounts:number[];seat:number;deckCount:number;hands:(Card[]|{count:number})[];pendingUranium:GameState['pendingUranium'];
 };
 export type WangZhaAction={type:'bomb';sodiumId:string;fluorineId:string}
  | {type:'block';sodiumId:string;fluorineId:string}

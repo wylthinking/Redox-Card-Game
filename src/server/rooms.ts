@@ -7,6 +7,7 @@ import type {RoomPlayer,ActionPayload,EngineIntent,RoomView,Config} from '../sha
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createGame,dispatchIntent,nextAIIntent,validateInitialDeal} from '../shared/engine.ts';
+import {stackOf} from '../shared/stacks.ts';
 import {round2} from '../shared/chem-data.ts';
 
 import {accountEnabled,roomProfile} from './accounts.ts';
@@ -49,13 +50,13 @@ function summary(r:RoomState):RoomView{
 export function snapshot(r:RoomState,m:RoomPlayer){
  const view=summary(r),s=r.game;
  if(!s||r.closed)return view;
- const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
- view.state={env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns,
+ const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer}=s;
+ view.state={env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,
   pendingDefense:s.pendingDefense?{player:s.pendingDefense.player,kind:s.pendingDefense.kind,count:s.pendingDefense.count}:null,
-  ownUranium:s.uraniumEffects.filter(e=>e.player===m.seat&&e.cardId).map(({cardId,remaining})=>({cardId,remaining})),
+  choiceSeat:s.pendingUranium?.mode!=='field'?s.pendingUranium?.player:undefined,
   drawCounts:r.drawCounts??[],turn:s.turn,seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
   hands:s.hands.map((h,i)=>i===m.seat?h:{count:h.length}),
-  pendingUranium:s.pendingUranium?.player===m.seat?{player:m.seat}:null};
+  pendingUranium:s.pendingUranium?.player===m.seat?s.pendingUranium:null};
  return view;
 }
 function publish(r:RoomState,drawCounts:number[]=[]){
@@ -69,7 +70,7 @@ function publish(r:RoomState,drawCounts:number[]=[]){
  clearTimeout(r.timer);
  if(r.closed){rooms.delete(r.code);return}
  const s=r.game;
- if(s&&s.winner===null&&s.players[s.pendingDefense?.player??s.currentPlayer].isAI){
+ if(s&&s.winner===null&&s.players[s.pendingUranium?.player??s.pendingDefense?.player??s.currentPlayer].isAI){
   r.timer=setTimeout(()=>{
    try{apply(r,nextAIIntent(r.game,r.steps))}
    catch{console.error('房间 AI 结算异常');r.closed=true;publish(r)}
@@ -88,7 +89,7 @@ function apply(r:RoomState,intent:EngineIntent){
 function action(r:RoomState,m:RoomPlayer,a:ActionPayload){
  const s=r.game,player=m.seat;
  requireThat(a.type==='playCard'||!('mol' in a),'只有物种牌可指定投放量');
- requireThat(s&&s.winner===null&&player===(s.pendingDefense?.player??s.currentPlayer),'当前无法行动',409);
+ requireThat(s&&s.winner===null&&player===(s.pendingUranium?.player??s.pendingDefense?.player??s.currentPlayer),'当前无法行动',409);
  requireThat(a.revision===r.revision,'对局已更新，请重试',409);
  if(s.pendingDefense){
   if(a.type==='accept-draw')return apply(r,{type:a.type,player});
@@ -116,7 +117,7 @@ function action(r:RoomState,m:RoomPlayer,a:ActionPayload){
   requireThat(a.type==='utility'&&a.mol===undefined&&s.actionPoints>=1,'功能牌操作或额度无效');
   return apply(r,{type:'play-utility',player,index});
  }
- requireThat(a.type==='playCard'&&Number.isFinite(a.mol)&&round2(a.mol)===a.mol&&a.mol>=.01&&a.mol<=Math.min(card.mol,s.actionPoints),'投放量或动作无效');
+ requireThat(a.type==='playCard'&&Number.isFinite(a.mol)&&round2(a.mol)===a.mol&&a.mol>=.01&&a.mol<=Math.min(stackOf(s.hands[player],card.id).mol,s.actionPoints),'投放量或动作无效');
  apply(r,{type:'play-card',player,cardId:card.id,mol:a.mol});
 }
 function closeRoom(r:RoomState){r.closed=true;publish(r)}

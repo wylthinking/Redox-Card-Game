@@ -1,5 +1,5 @@
 import {atomCounts} from './formula.ts';
-import type {Card,GameState,Species,BombEvent,WangZhaAction} from './types.ts';
+import type {Card,GameState,Species,WangZhaAction} from './types.ts';
 import {ELEMENT_ORDER,URANIUM_SPECIES,round2,SPECIES_DB,TEMPLATE_WHITELIST,TEMPLATE_COUNTS} from './chem-data.ts';
 
 export const BOMB_COST=2;
@@ -24,7 +24,6 @@ export function canBlock(kind:string,source:number,target:number,hand:Card[]){
 }
 
 type Direction='up'|'down';
-type AtomEvent=Extract<BombEvent,{kind:'atom'}>;
 const allowed=(s:Species)=>s?.template?TEMPLATE_WHITELIST[s.template]?.includes(s.formula):
  !!s&&Object.values(URANIUM_SPECIES).includes(s.formula);
 
@@ -65,27 +64,4 @@ export function applyAtomShift({card,to}:NonNullable<ReturnType<typeof atomShift
   card.templateName=to.template;
   card.templateType=TEMPLATE_COUNTS.element[to.template]?'ELEMENT':'COMPOUND';
  }
-}
-const sample=<T>(values:T[])=>values[Math.floor(Math.random()*values.length)];
-export function changeAtoms(s:GameState,target:number):AtomEvent[]{
- const choices=(direction:Direction)=>{
-  const byFormula=new Map<string,NonNullable<ReturnType<typeof atomShift>>>();
-  for(const card of s.hands[target]){
-   const value=atomShift(card,direction,s.env.ph==='base');
-   if(value&&!byFormula.has(card.species.formula))byFormula.set(card.species.formula,value);
-  }
-  return [...byFormula.values()];
- };
- const high=choices('up'),low=choices('down');
- const distinct=(a:{card:Card},b:{card:Card})=>a.card.species.formula!==b.card.species.formula;
- const paired=high.filter(a=>low.some(b=>distinct(a,b)));
- const up=sample(paired.length?paired:high);
- const down=sample(low.filter(b=>!up||distinct(up,b)));
- return (['up','down'] as const).map((direction,i):AtomEvent=>{
-  const task=i?down:up;
-  if(!task)return {kind:'atom',target,direction,reason:'无不同且符合升降顺序、开放形态、配平与精度要求的物种'};
-  const {card,to}=task,from=card.species.formula;
-  applyAtomShift(task);
-  return {kind:'atom',target,direction,from,to:to.formula,before:card.mol,after:card.mol};
- });
 }

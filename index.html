@@ -92,7 +92,6 @@
  <header><strong id="modal-name"></strong><button data-fold aria-label="收起手牌操作">−</button><button id="modal-close" data-dismiss aria-label="关闭手牌操作">×</button></header>
  <nav id="card-tabs"><button id="play-tab" aria-pressed="true">出牌</button><button id="study-tab" aria-pressed="false">学习</button></nav>
  <div class="window-content">
-  <select id="stack-select" hidden aria-label="选择牌摞中的手牌"></select>
   <div id="play-pane">
    <p id="modal-meta" class="modal-meta"></p>
    <div id="split-controls" hidden>
@@ -112,7 +111,7 @@
  <button class="play-btn" id="block-btn">王炸抵挡 · 加钠 + 通氟</button>
  <button class="menu-btn" id="accept-btn">接受摸牌</button>
 </div></div>
-<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>确认环境后可不出牌直接结束回合。普通出牌结算后额度为零时自动结束回合。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>主动连锁按总消耗向下取整塞牌。双人局全给对手，三人及以上每席最多 5 张，沿方向传一圈。空气中换人时，O₂ 合计最多氧化 0.10 mol 物种，无奖励、不塞牌，稀有气体跳过。确认环境或主动连锁结束后，部分单质金属会自发析氢，无奖励、不塞牌。</li><li>功能牌扣 1.00 mol，有余额可继续。逆转自摸 1 张并反转方向，仍由本人行动，额度用完请手动结束。</li><li>铀让本人立即选择一次永久升变，随后五个回合各由当前玩家选一次，无目标跳过。</li><li>加钠与通氟可组成王炸。主动打出扣 2.00 mol 并结束回合。抵挡他人功能牌加牌时不耗额度，停止所有剩余加牌，不获得新回合。</li><li>两种王炸均清场、全员各摸 1 张，不可再抵挡。有铀则清除效果，每人随机选不同物种沿元素顺序各升降一档。</li></ul></div></div>
+<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>确认环境后可不出牌直接结束回合。普通出牌结算后额度为零时自动结束回合。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>主动连锁按总消耗向下取整塞牌。双人局全给对手，三人及以上每席最多 5 张，沿方向传一圈。空气中换人时，O₂ 合计最多氧化 0.10 mol 物种，无奖励、不塞牌，稀有气体跳过。确认环境或主动连锁结束后，部分单质金属会自发析氢，无奖励、不塞牌。</li><li>功能牌扣 1.00 mol，有余额可继续。逆转自摸 1 张并反转方向，仍由本人行动，额度用完请手动结束。</li><li>同种手牌按整摞总量投放，不能超过额度。铀在沉淀区保留 5 回合，含打出回合。每回合由当前玩家选一摞永久升变。</li><li>加钠与通氟可组成王炸。主动打出扣 2.00 mol 并结束回合。抵挡他人功能牌加牌时不耗额度，停止所有剩余加牌，不获得新回合。</li><li>两种王炸均清场、全员各摸 1 张，不可再抵挡。场上有铀则移除，每人分两步选不同牌摞，先升一档，再降一档。</li></ul></div></div>
 <div id="last-turn-screen" class="winner-screen hidden"><div class="winner-card glass rules-card"><button id="last-turn-close" class="modal-close">×</button><p class="eyebrow">LAST TURN / 对局记录</p><h2>最后回合记录</h2><div id="last-turn-logs" class="logs"></div></div></div>
 
 <dialog class="account-dialog" id="auth-dialog" aria-labelledby="auth-title">

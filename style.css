@@ -278,7 +278,7 @@ body{isolation:isolate;z-index:0}
 
 #modal .modal-meta{margin:4px 0 12px;color:#52776e;font-size:13px}
 #modal .number-wheel{margin-top:8px}
-#stack-select{width:100%;margin-bottom:10px;padding:8px;border:1px solid #bdded3;border-radius:9px;color:#175d53;background:#f3fbf7}
+
 #mol-value{overflow-wrap:anywhere}
 .hand{padding:8px 10px 10px 5px;gap:11px;min-height:122px;max-height:clamp(165px,36vh,310px)}
 .hand .card{--accent:#d7eae3;flex:0 0 var(--hand-w);min-width:var(--hand-w);width:var(--hand-w);height:calc(var(--hand-w)*1.32);border-radius:var(--corner);text-align:left;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;outline-offset:3px;padding:9px;transition:box-shadow .16s,transform .16s}
@@ -298,8 +298,9 @@ body{isolation:isolate;z-index:0}
 .hand .utility-card{--accent:#e5ddfa;--ink-card:#6852a1;background:linear-gradient(145deg,#fff,#f3effc)}
 .hand .gas,.species-pill.gas{--accent:#d9f3fb;--ink-card:#206984}
 .hand .solid,.species-pill.solid{--accent:#f6e8cd;--ink-card:#90611a}
-.hand .radioactive,.u-clock{border:1px solid #70c68c;box-shadow:0 0 12px #63d88f4a;color:#227644}
-.u-clock{padding:2px 5px;border-radius:7px;white-space:nowrap;font-size:11px}
+.species-pill.u-clock{position:relative;--ink-card:var(--ink);background:color-mix(in srgb,#4cc97d 18%,var(--surface));border:1px solid #70c68c;box-shadow:0 0 12px #63d88f4a;color:var(--ink);white-space:nowrap}
+.species-pill.u-clock strong{font-size:18px}
+.species-pill.u-clock span{font-size:clamp(10px,calc(var(--phase-w)*.17),12px);color:inherit}
 .radioactive::after,.orbit::after{content:'';position:absolute;inset:14% 6%;border:1px solid #47b97488;border-radius:50%;animation:labOrbit 4s linear infinite;pointer-events:none}
 @keyframes labOrbit{to{transform:rotate(360deg)}}
 .solution-panel,.side-zones,.zone{min-width:0}
@@ -483,7 +484,7 @@ html[data-theme=dark]{
   background:var(--glass);color:var(--ink);border-color:var(--line);box-shadow:var(--shadow)
  }
  & :is(.modal-card,.setup-card,.winner-card,dialog,.lab-window,#modal,#winner-screen){background:var(--surface)}
- & :is(.chip,.icon-btn,.tool-launch .chip,#restart,.lab-window button,.lab-window nav,.filters>*,#modal nav,.quick-values button,.uranium-choice button,select,input:not([type=range]),textarea,#stack-select){
+ & :is(.chip,.icon-btn,.tool-launch .chip,#restart,.lab-window button,.lab-window nav,.filters>*,#modal nav,.quick-values button,.uranium-choice button,select,input:not([type=range]),textarea){
   color:var(--ink);background:var(--surface);border-color:var(--line)
  }
  & #modal #mol-input{background:var(--surface);color:var(--ink);border-color:var(--line)}

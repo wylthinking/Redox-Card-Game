@@ -1,3 +1,4 @@
+import {asCard,stackOf} from '../../shared/stacks.ts';
 import {messageOf} from '../../shared/protocol.ts';
 import {bombPair,BOMB_COST} from '../../shared/bomb.ts';
 import {renderStudy,utilityHelp} from './card-study.ts';
@@ -148,7 +149,9 @@ function showMainMenu(){
  for(const id of ['setup-screen','env-modal','winner-screen','last-turn-screen','rules-modal','lobby','join-screen'])hide(id);
  document.body.dataset.view='start';hide('landing-screen',false);
 }
-function actingSeat(){return state.pendingDefense?.player??state.currentPlayer}
+function actingSeat(){
+ return state.pendingUranium?.player??('choiceSeat' in state?state.choiceSeat:undefined)??state.pendingDefense?.player??state.currentPlayer;
+}
 function beginTurn(){
  if(!state||state.winner!==null||online.identity)return;
  steps=0;envReady=false;
@@ -233,7 +236,7 @@ function renderRoom(view:RoomView,id:string,restore=false){
 }
 function renderOnlineGame(snapshot:PublicState,restore:boolean){
  document.body.dataset.view='game';state=snapshot;
- const mine=state.currentPlayer===state.seat&&state.winner===null;
+ const mine=actingSeat()===state.seat&&state.winner===null;
  envReady=mine&&!state.pendingDefense&&!state.envSwitchAvailable&&!state.pendingUranium;
  if(restore)seenBursts=state.burstCount;
  render(restore);
@@ -259,7 +262,7 @@ function render(restore=false){
  fill.style.width=`${Math.min(100,capacity/15*100)}%`;
  fill.classList.toggle('warn',capacity>12&&capacity<=15);
  fill.classList.toggle('danger',capacity>15);
- $('#reaction-state').textContent=state.winner!==null?'实验完成':state.pendingUranium?'等待铀升变选择':state.envSwitchAvailable?'等待环境选择':'出牌阶段';
+ $('#reaction-state').textContent=state.winner!==null?'实验完成':(state.pendingUranium||('choiceSeat' in state&&state.choiceSeat!=null))?'等待铀升降选择':state.envSwitchAvailable?'等待环境选择':'出牌阶段';
  $('#solution-cards').className='species-grid'+(state.solution.length?'':' empty-state');
  $('#solution-cards').innerHTML=state.solution.length?state.solution.map(zoneMarkup).join(''):'将物种投入反应池，观察电子转移';
  for(const [zone,selector] of [['gases','#gas-cards'],['solids','#solid-cards']] as const){$(`#${zone==='gases'?'gas-total':'solid-total'}`).textContent=state[zone].reduce((a,c)=>a+c.mol,0).toFixed(2)+' mol';
@@ -295,7 +298,6 @@ function renderSeats(){
    row.append(number,name);
   }
   row.append(count);
-  if(state.uraniumTurns[i]){const u=document.createElement('small');u.className='u-clock';u.textContent='铀 · '+state.uraniumTurns[i]+' 回合';row.append(u)}
   return row;
  }));
  const seats=$('#seats'),active=$('#seats .active');
@@ -307,11 +309,11 @@ function renderSeats(){
 }
 function renderHand(){
  const player=humanPlayer(),hand=handOf(player);
- $('#turn-label').textContent=playerName(state.winner??actingSeat())+(state.winner!==null?' 获胜':state.pendingDefense?' · 决定抵挡':' 的回合');
+ $('#turn-label').textContent=playerName(state.winner??actingSeat())+(state.winner!==null?' 获胜':state.pendingDefense?' · 决定抵挡':state.pendingUranium||actingSeat()!==state.currentPlayer?' · 选择升降':' 的回合');
  $('#hand-owner').textContent=playerName(player)+' 的手牌';
  $('#hand-size').textContent=String(hand.length);
  const waiting=state.winner===null&&(actingSeat()!==player||!!state.pendingDefense);
- $('.hand-hint').textContent=waiting?'等待 '+playerName(actingSeat())+' 行动':state.winner!==null?'对局已结束':'同种离子叠放 · 点击选牌或拆分';
+ $('.hand-hint').textContent=waiting?'等待 '+playerName(actingSeat())+' 行动':state.winner!==null?'对局已结束':'同种牌合并 · 按总量投放';
  // Keep the sole local human's own cards visible through AI draws. In
  // pass-and-play there is no safe owner for a visible hand on an AI turn.
  if(waiting&&state.seat===undefined&&state.players[actingSeat()].isAI&&state.players.filter(p=>!p.isAI).length>1){
@@ -327,7 +329,8 @@ const amountField=$('#mol-input');
 const syncMol=molWheels($('#digits'),amountField);
 const openPlay=draggable($('#modal'));
 function selectedCard(){
- return state&&selectedId?handOf(humanPlayer()).find(c=>c.id===selectedId):undefined;
+ const group=state&&selectedId?stackOf(handOf(humanPlayer()),selectedId):undefined;
+ return group&&asCard(group);
 }
 function cardTab(study:boolean){
  $('#study-pane').hidden=!study;
@@ -346,10 +349,12 @@ $('#hand').onclick=e=>{
  if(state.envSwitchAvailable){openEnvironmentModal();return}
  openCardModal(+button.dataset.index);
 };
-function openCardModal(i:number,keepTab=false){
+function openCardModal(i:number){
  const player=humanPlayer();
  if(resultState||!envReady||state.currentPlayer!==player||state.winner!==null||state.pendingDefense)return;
- const c=handOf(player)[i];if(!c)return;
+ const group=stackOf(handOf(player),handOf(player)[i]?.id);
+ if(!group)return;
+ const c=asCard(group);
  if($('#modal').hidden||$('#modal .uranium-choice'))resetCardContent();
  selectedId=c.id;
  for(const el of document.querySelectorAll<HTMLElement>('#hand .card')){
@@ -357,12 +362,7 @@ function openCardModal(i:number,keepTab=false){
  }
  const utility=c.templateType==='UTILITY';
  $('#modal-name').textContent=utility?c.species.formula:pretty(c.species.formula);
- $('#modal-meta').textContent=utility?'功能牌 · 需要 1.00 mol 额度':'单张 '+c.mol.toFixed(2)+' mol · 可用 '+state.actionPoints.toFixed(2)+' mol';
- const picker=document.querySelector<HTMLSelectElement>('#stack-select');
- const group=handGroups(state,player).find(g=>g.entries.some(e=>e.card.id===selectedId));
- picker.hidden=group.entries.length<2;
- picker.replaceChildren(...group.entries.map(({card},n)=>new Option('第 '+(n+1)+' 张　·　'+card.mol.toFixed(2)+' mol',card.id,false,card.id===selectedId)));
- picker.onchange=()=>openCardModal(handOf(player).findIndex(card=>card.id===picker.value),true);
+ $('#modal-meta').textContent=utility?'功能牌 · 需要 1.00 mol 额度':(group.entries.length>1?'合计 ':'手牌 ')+c.mol.toFixed(2)+' mol · 可用 '+state.actionPoints.toFixed(2)+' mol';
  $('#split-controls').hidden=utility;
  $('#risk-warning').textContent='';
  $('#play-card').textContent=utility?'打出功能牌 →':'投入反应池 →';
@@ -374,7 +374,7 @@ function openCardModal(i:number,keepTab=false){
   amountField.value=max.toFixed(2);
   syncMol(c.mol);updateRange(true);
  }else if(state.actionPoints<1)$('#risk-warning').textContent='额度不足，请结束回合';
- cardTab(keepTab&&!$('#study-pane').hidden);
+ cardTab(false);
  openPlay();
  $('#modal .window-content').scrollTop=0;
 }
@@ -412,7 +412,7 @@ function closeModal(){
  // Keep the outgoing tab intact during its fade. Reset before the next use.
 }
 function resetCardContent(){
- syncMol();$('#stack-select').hidden=true;$('#stack-select').replaceChildren();
+ syncMol();
  $('#modal .uranium-choice')?.remove();
  $('#study-pane').replaceChildren();cardTab(false);
  $('#card-tabs').hidden=$('#play-card').hidden=$('#modal-close').hidden=false;
@@ -422,7 +422,7 @@ function playHuman(){
  if(!card||!envReady)return;
  const cardId=card.id;
  if(card.templateType==='UTILITY'){
-  submit({type:'play-utility',player,index:handOf(player).indexOf(card)},{type:'utility',cardId});
+  submit({type:'play-utility',player,index:handOf(player).findIndex(c=>c.id===cardId)},{type:'utility',cardId});
  }else{
   if(!updateRange(true)){amountField.focus();return}
   const mol=round2(amountField.valueAsNumber);
@@ -431,14 +431,18 @@ function playHuman(){
 }
 function showUraniumChoice(){
  resetCardContent();
- $('#modal-name').textContent='铀 · 选择升阶目标';
- $('#modal-meta').textContent=playerName(state.currentPlayer)+' · 请选择一张永久升变，保留原牌余量。';$('#risk-warning').textContent='';
+ const {mode,player,firstId}=state.pendingUranium;
+ const seat=state.seat===undefined?'玩家 '+(player+1):playerName(player);
+ const first=handOf(player).find(c=>c.id===firstId);
+ $('#modal-name').textContent=mode==='field'?'铀 · 选择升阶目标':mode==='up'?'王炸 × 铀 · 选择升阶牌 1/2':'王炸 × 铀 · 选择降阶牌 2/2';
+ $('#modal-meta').textContent=seat+' · '+(mode==='down'?(first?'已选 '+pretty(first.species.formula)+' 升阶，请另选一张降阶。':'没有可升阶的牌，请选择降阶牌。'):'请选择一张永久升变，整摞保留原有 mol。');
+ $('#risk-warning').textContent='';
  $('#card-tabs').hidden=$('#split-controls').hidden=$('#play-card').hidden=$('#modal-close').hidden=true;
  const box=document.createElement('div');
  box.className='uranium-choice';
  for(const a of availableActions(state,humanPlayer())){
   const button=document.createElement('button');
-  button.textContent='#'+(a.index+1)+' · '+a.label+' · '+handOf(humanPlayer())[a.index].mol.toFixed(2)+' mol';button.onclick=()=>executeAction(a);
+  button.textContent='#'+(a.index+1)+' · '+a.label+' · '+a.mol.toFixed(2)+' mol';button.onclick=()=>executeAction(a);
   box.append(button);
  }
  $('#play-pane').append(box);openPlay();

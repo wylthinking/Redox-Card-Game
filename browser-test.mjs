@@ -285,13 +285,13 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,button:'left',clickCount:1});
  await wait("document.querySelector('#mol-input').offsetWidth");
  const expected=await js(`(()=>{
-  const p=document.querySelector('#stack-select');
-  if(document.querySelector('#hand .stack')){
-   document.querySelector('#modal-close').click();document.querySelector('#hand .stack').click();
-   if(p.hidden||p.options.length<2)throw Error('missing stack');
-   p.selectedIndex=1;p.dispatchEvent(new Event('change'));
+  if(document.querySelector('#stack-select'))throw Error('obsolete sub-card picker');
+  const stack=document.querySelector('#hand .stack');
+  if(stack){
+   document.querySelector('#modal-close').click();stack.click();
+   if(!document.querySelector('#modal-meta').textContent.includes(Number(stack.dataset.mol).toFixed(2)))throw Error('stack amount');
   }
-  return p.value;
+  return document.querySelector('#hand [aria-pressed=true]').dataset.ids.split(' ')[0];
  })()`);
  console.log('25-card layout passed at 1366 and 360 px, scrolled hand selection passed');
  for(const val of ['','0','-0.1','1.01','999','0.001']){
@@ -496,13 +496,13 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
    if(q('#split-controls').offsetWidth||q('#play-card').disabled)throw Error(kind);
    click('#play-card');
    if(kind==='铀'){
-    if(!q('.uranium-choice')||q('#hand-size').innerText!=='5')throw Error('铀待选');
+    if(!q('.uranium-choice')||q('#hand-size').innerText!=='4'||!q('#solid-cards .u-clock')?.innerText.includes('5 回合')||!q('.orbit'))throw Error('铀待选');
     click('.uranium-choice button');
    }
    if(kind==='逆转'){
     if(!q('#direction-label').getAnimations().length)throw Error('direction feedback');
    }else if(kind==='铀'){
-    if(!q('.orbit')||!q('.u-clock')||!q('.uranium-choice button'))throw Error('uranium clock');
+    if(!q('#solid-cards .u-clock')?.innerText.includes('4 回合')||!q('.uranium-choice button'))throw Error('uranium clock');
     click('.uranium-choice button');
    }else if(kind==='通氟'||kind==='加钠'){
     if(document.querySelectorAll('.wave').length!==2||!q('.blast')||!q('.arena .species-pill')

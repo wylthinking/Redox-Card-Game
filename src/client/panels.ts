@@ -116,7 +116,7 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
  }
  for(const input of [element,oxidant,reductant])input.oninput=renderInfo;
  function renderActions(){
-  const s=get(),viewer='seat' in s?s.seat:(s.pendingDefense?.player??s.currentPlayer);
+  const s=get(),viewer='seat' in s?s.seat:(s.pendingUranium?.player??s.pendingDefense?.player??s.currentPlayer);
   const list=availableActions(s,viewer);
   actions.replaceChildren();
   if(!list.length){actions.textContent=s.winner!==null?'本局已结束':'等待当前玩家行动';return}

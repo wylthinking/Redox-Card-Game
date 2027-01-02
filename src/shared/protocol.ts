@@ -42,6 +42,7 @@ function template(c:unknown){
 function cards(a:unknown):a is Card[]{
  return Array.isArray(a)&&a.every((c:unknown)=>{
   if(!object(c)||!template(c)||typeof c.mol!=='number'||!Number.isFinite(c.mol)||c.mol<=0||round2(c.mol)!==c.mol)return false;
+  if(c.uraniumRemaining!==undefined&&(!integer(c.uraniumRemaining)||c.uraniumRemaining<1||c.uraniumRemaining>5||c.templateType!=='UTILITY'||c.templateName!=='铀'))return false;
   const species=c.species;
   return object(species)&&text(species.formula)&&integer(species.charge)&&
    (species.state==='gas'||species.state==='solid'||species.state==='aqueous'||species.state==='liquid')&&
@@ -57,10 +58,10 @@ function table(s:Record<string,unknown>){
   seat(s.currentPlayer,s.players.length)&&(s.direction===1||s.direction===-1)&&
   Number.isFinite(s.actionPoints)&&integer(s.turn)&&integer(s.round)&&typeof s.envSwitchAvailable==='boolean'&&
   typeof s.burstTriggered==='boolean'&&integer(s.burstCount)&&(s.lastBurstPlayer===null||seat(s.lastBurstPlayer,s.players.length))&&
-  (s.winner===null||seat(s.winner,s.players.length))&&Array.isArray(s.uraniumTurns)&&s.uraniumTurns.every(integer)&&
+  (s.winner===null||seat(s.winner,s.players.length))&&
   (s.pendingDefense==null||(object(s.pendingDefense)&&seat(s.pendingDefense.player,s.players.length)&&
    text(s.pendingDefense.kind)&&integer(s.pendingDefense.count)))&&
-  (s.pendingUranium===null||(object(s.pendingUranium)&&seat(s.pendingUranium.player,s.players.length)))&&
+  (s.pendingUranium===null||(object(s.pendingUranium)&&seat(s.pendingUranium.player,s.players.length)&&['field','up','down'].includes(String(s.pendingUranium.mode))))&&
   Array.isArray(s.logs)&&
   s.logs.every((r:unknown)=>object(r)&&text(r.type)&&text(r.text)&&isEnvironment(r.env))&&
   Array.isArray(s.hands)&&s.hands.length===s.players.length;
@@ -68,8 +69,6 @@ function table(s:Record<string,unknown>){
 export function isGameState(s:unknown):s is GameState{
  return object(s)&&table(s)&&Array.isArray(s.hands)&&s.hands.every(cards)&&Array.isArray(s.deck)&&
   s.deck.length<=200&&s.deck.every(template)&&Array.isArray(s.discard)&&s.discard.every(template)&&
-  Array.isArray(s.uraniumEffects)&&s.uraniumEffects.every((e:unknown)=>object(e)&&(e.cardId===undefined||text(e.cardId))&&
-   integer(e.remaining)&&integer(e.player)&&typeof e.skipFirst==='boolean')&&
   object(s.settings)&&s.settings.playerCount===s.hands.length&&integer(s.settings.initialHand)&&integer(s.settings.aiCount);
 }
 export function isRoomView(v:unknown):v is RoomView{
@@ -80,7 +79,7 @@ export function isRoomView(v:unknown):v is RoomView{
  if(v.phase==='lobby'||v.phase==='closed')return v.state===undefined;
  const s=v.state;
  return (v.phase==='game'||v.phase==='result')&&object(s)&&table(s)&&integer(s.seat)&&integer(s.deckCount)&&
-  Array.isArray(s.ownUranium)&&Array.isArray(s.drawCounts)&&!('deck' in s)&&!('discard' in s)&&!('uraniumEffects' in s)&&
+  Array.isArray(s.drawCounts)&&!('deck' in s)&&!('discard' in s)&&!('uraniumEffects' in s)&&
   Array.isArray(s.hands)&&s.seat>=0&&s.seat<s.hands.length&&s.hands.every((hand:unknown,i:number)=>
    i===s.seat?cards(hand):object(hand)&&integer(hand.count)&&Object.keys(hand).length===1);
 }
