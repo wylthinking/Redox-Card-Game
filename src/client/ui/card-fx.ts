@@ -2,7 +2,7 @@ import {playTableWave,cancelTableWave} from './wave.ts';
 import type {TableView} from '../../shared/engine.ts';
 import type {Card} from '../../shared/types.ts';
 import {pretty} from '../hand-view.ts';
-import {compact,lite,enabled,center,effect,fly,pulse,animate,shift,guard,skip} from './motion.ts';
+import {compact,lite,enabled,center,effect,fly,pulse,animate,shift,guard,skip,cancelReactions} from './motion.ts';
 import {reactionEffects} from './reaction-fx.ts';
 
 export function measureTable(){
@@ -86,7 +86,7 @@ export function beforePaint(s:TableView,restore:boolean){
  // Drop stale effects on restore, backgrounding or static mode.
  if(restore||!enabled()){skip();return ()=>{}}
  if(before===s)return ()=>{};
- cancelTableWave();
+ cancelReactions();cancelTableWave();
  if(before)guard(()=>old=measureTable());
  return ()=>guard(()=>{
   // Reveal the first newly drawn slot inside a scrollable hand, without

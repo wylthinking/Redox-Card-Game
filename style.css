@@ -305,8 +305,14 @@ body{isolation:isolate;z-index:0}
 @keyframes labOrbit{to{transform:rotate(360deg)}}
 .solution-panel,.side-zones,.zone{min-width:0}
 .species-grid{position:relative;flex:1 1 200px;min-height:195px;max-height:420px;overflow:auto;align-items:flex-start;gap:6px}
-.species-grid[data-motion=moving]{overflow:hidden}
-.species-grid[data-motion=moving] .species-pill{position:absolute;inset:0 auto auto 0;will-change:transform}
+html[data-motion=full] #gas-cards:has(.species-pill){position:relative;height:clamp(88px,11vh,124px)}
+html[data-motion=full] #solid-cards:has(.species-pill){flex-wrap:wrap-reverse;align-content:flex-start;align-items:flex-start;min-height:clamp(88px,11vh,124px)}
+@media(max-width:950px){
+ html[data-motion=full] #gas-cards:has(.species-pill){height:calc(var(--phase-w)*.76 + 19px)}
+ html[data-motion=full] #solid-cards:has(.species-pill){min-height:0;flex-wrap:nowrap;align-items:flex-end}
+}
+:is(.species-grid,#gas-cards)[data-motion=moving]{overflow:hidden}
+:is(.species-grid,#gas-cards)[data-motion=moving] .species-pill{position:absolute;inset:0 auto auto 0;will-change:transform}
 .species-pill{--w:clamp(var(--ion-min),var(--size),var(--ion-max));width:var(--w);min-width:0;height:calc(var(--w)*.76 + 9px);
  flex:none;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;
  background:linear-gradient(145deg,#fffffff0,var(--accent,#e3f2ef));padding:3px;border:1px solid #ffffffeb;
@@ -361,11 +367,9 @@ body{isolation:isolate;z-index:0}
 .flip b:before{content:'';position:absolute;inset:5px;border:1px solid #fff8;border-radius:7px}
 .flip strong{background:#fafffd;transform:rotateY(180deg);white-space:normal;overflow-wrap:anywhere;font-size:13px;text-align:center}
 .fx-node.play-ghost,.fx-node.shard{height:86px;margin-top:-43px;background:linear-gradient(145deg,#fff,#ccece3)}
-.fx-node.glow,.fx-node.wave,.fx-node.orbit{margin:-55px 0 0 -55px;width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,#fff,var(--light,#7fe6bf) 38%,transparent 72%);box-shadow:none}
+.fx-node.wave,.fx-node.orbit{margin:-55px 0 0 -55px;width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,#fff,var(--light,#7fe6bf) 38%,transparent 72%);box-shadow:none}
 .fx-node.gas{--light:#75e3ff;color:#226180}
 .fx-node.solid{--light:#ffc04a;color:#83521a}
-.fx-node.passive{--light:#a4d5fb75;background:radial-gradient(circle,#ffffff69,var(--light),transparent 72%)}
-.fx-node.burst{--light:#ff6650}
 .fx-node.wave,.fx-node.blast,.fx-node.cold-flash{z-index:var(--shock)}
 .fx-node.wave{--light:#ff991e;border:2px solid #fff9ec;background:radial-gradient(circle,transparent 52%,#ffa43635 61%,var(--light) 69%,#fff 71%);box-shadow:0 0 10px var(--light),inset 0 0 6px var(--light)}
 .fx-node.fluorine{--light:#72efff;background:radial-gradient(circle,transparent 54%,#5aeaf434 60%,#a1f7ff 69%,#fff 72%)}
@@ -702,8 +706,13 @@ body:has(>.sweep.bomb) #env-modal .modal-card{visibility:hidden}
 
 /* Keep display and the native top layer until opacity finishes. A quick
    reversal reuses the running transition. Closed surfaces release input now. */
-:root{--fade:150ms;--reaction-flash:#bd2547;--reaction-core:#ffced8}
-:root[data-theme=dark]{--reaction-flash:#ff8194;--reaction-core:#fff1df}
+:root{
+ --fade:150ms;--reaction-glow-gold:#f5b713d9;--reaction-core:#fff8c9;--reaction-halo:#efac164a;
+ --reaction-diameter:clamp(96px,14vmin,136px);--reaction-falloff:70%;--reaction-label:#ffdf80
+}
+:root[data-theme=dark]{
+ --reaction-glow-gold:#ffca46cc;--reaction-core:#ffefaa;--reaction-halo:#f1b02b42;--reaction-label:#edc065
+}
 #confirm-dialog form{grid-template-columns:1fr 1fr}
 #confirm-message{overflow-wrap:anywhere;line-height:1.55}
 :is(dialog:not([open]),.modal.hidden,.winner-screen.hidden,#winner-screen.hidden,.lab-window[hidden]),
@@ -722,19 +731,18 @@ html[data-motion=lite] :is(.meter i,.card,.menu-btn){transition:none!important}
 html[data-motion=lite] .radioactive::after{animation:none}
 html[data-motion=lite] :is(.hand .card,.menu-btn):hover{transform:none}
 html[data-motion=off] dialog::backdrop{transition:none!important}
-.fx-node.glow.reaction-step{
- background:radial-gradient(circle,var(--reaction-core) 4%,var(--reaction-flash) 34%,transparent 71%);
- box-shadow:none
-}
-.fx-node.glow.reaction-step.air-oxidation{
- background:radial-gradient(circle,#fff0b8d9 4%,#ffb347a6 31%,#ff921f4d 53%,transparent 72%);
- box-shadow:0 0 32px #ffa53945
+.fx-node.glow{
+ margin:calc(var(--reaction-diameter)*-.5);width:var(--reaction-diameter);height:var(--reaction-diameter);
+ border-radius:50%;box-shadow:none;
+ background:radial-gradient(circle,var(--reaction-core) 4%,var(--reaction-glow-gold) 28%,var(--reaction-halo) 50%,transparent var(--reaction-falloff))
 }
 .fx-node.reaction-step.transfer{
- margin:0;translate:-50% -150%;white-space:nowrap;height:25px;
- background:var(--reaction-flash);color:white
+ margin:0;translate:-50% -265%;white-space:nowrap;height:25px;
+ background:var(--reaction-label);color:#493202;box-shadow:0 3px 12px #68400026
 }
-html[data-theme=dark] .fx-node.reaction-step.transfer{color:#28101a}
+@media(max-width:480px){
+ .fx-node:is(.reagent,.partner,.product,.waiting-reactant){width:68px;margin-left:-34px;font-size:13px}
+}
 
 /* On narrow screens retain physical phase order around the impact point. */
 @media(max-width:950px){
@@ -749,6 +757,23 @@ html[data-theme=dark] .fx-node.reaction-step.transfer{color:#28101a}
  .arena .zone-cards{margin:0;min-width:0;flex:1;align-items:center;flex-wrap:nowrap;overflow-x:auto}
  .arena .solution-panel{min-height:224px}
  .arena .species-grid{flex-basis:135px;min-height:126px}
+}
+
+/* Keep the phase tracks visible when a turn opens during a passive reaction. */
+#env-modal .modal-card{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:18px 20px
+}
+#env-modal :is(.eyebrow,h2,.modal-meta,.env-options){grid-column:1/-1;margin:0}
+#env-modal h2{font-size:21px}
+#env-modal .env-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#env-modal .env-options label{display:grid;gap:5px;min-width:0}
+#env-modal select{min-width:0}
+#env-modal :is(#env-actions,#confirm-env){margin:0;min-height:40px;padding:7px}
+@media(max-width:950px) and (min-height:600px){
+ #env-modal{align-items:start;padding-top:12px}
+ #env-modal .modal-card{padding:12px 14px;gap:7px}
+ #env-modal .eyebrow{display:none}
+ #env-modal h2{font-size:18px}
 }
 
 /* Local preferences are available to every seat, including spectators. */

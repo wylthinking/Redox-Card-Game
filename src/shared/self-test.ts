@@ -228,7 +228,8 @@ for(const [f,[product,n]] of Object.entries(SPECIAL_REACTIONS)){
   assert.equal(x.solution[0].species.formula,product);assert.equal(x.solution[0].mol,n);
  }
 }
-const invalid=gameAt('acid');invalid.hands[0][0]=makeCard('Fe2+',.8);
+// Keep the stack at exactly 0.80 mol. A random second Fe²⁺ would make 0.81 legal.
+const invalid=gameAt('acid');invalid.hands[0]=[makeCard('Fe2+',.8),makeCard('Na+')];
 for(const n of [NaN,Infinity,0,-1,.009,.123,.81,999,'0.37'])assert.throws(()=>playCard(invalid,0,invalid.hands[0][0].id,n));
 assert.equal(invalid.actionPoints,1);
 for(const kind of ['通氟','加钠']){

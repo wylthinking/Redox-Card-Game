@@ -172,6 +172,11 @@ async function verify(launcher,first){
    const front=output.match(/前端就绪 (http:\/\/localhost:(\d+))\s/);
    assert(Number(front[2])>5199,'Vite should escape the entire unavailable default range');
    assert(output.includes('后端就绪 '+origin+'/api/health'));
+   const again=spawnSync(launcher,{env,cwd:dir,shell:true,windowsHide:true,encoding:'utf8',timeout:15000});
+   assert.equal(again.status,0,'duplicate launch should exit successfully');
+   assert(again.stdout.includes('复用现有服务 '+front[1]));
+   assert(!again.stdout.includes('npm run server'),'must not start another API process');
+   console.log('Duplicate launch reused '+front[1]+' without a second backend');
    await verifyProxy(front[1]+'/',port);
   }
   if(launcher==='npm run server')await verifyDev(port,env);

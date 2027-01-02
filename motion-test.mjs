@@ -92,11 +92,33 @@ export async function testMotion({js,click,type,send,wait}){
  assert.equal(await js("document.querySelector('#hand-size').textContent"),'0');
  await wait("document.querySelector('#winner-screen').offsetWidth");
  await click('#restart');await game();
- await stage("s.hands[0]=[c('MnO4-'),c('Na+')];s.solution=[c('Fe2+',5)];");
- await click('#hand .card');await click('#play-card');
+ await stage("s.hands[0]=[c('MnO4-'),c('Na+')];s.solution=[c('Fe2+',5),c('Na+',.2)];");
+ await click('#hand .card');
+ const strike=await js(`(()=>{
+  const q=s=>document.querySelector(s);
+  const pos=n=>{const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]};
+  const anchor=pos(q('#solution-cards [data-formula="Fe2+"]')),hand=pos(q('#hand .card')),middle=pos(q('#solution-cards'));
+  q('#play-card').click();
+  const origin=n=>[parseFloat(n.style.left),parseFloat(n.style.top)];
+  const glow=q('.reaction-step.glow'),card=q('.reaction-step.play-ghost');
+  const {dataset}=document.documentElement,theme=dataset.theme;
+  const gold=['light','dark'].map(t=>{dataset.theme=t;return getComputedStyle(glow).backgroundImage});
+  dataset.theme=theme;
+  const products=[...document.querySelectorAll('.product')];
+  return {anchor,hand,middle,gold,start:origin(card),hit:origin(glow),products:products.map(origin),
+   waiting:document.querySelectorAll('[data-arriving]').length};
+ })()`);
+ const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<.1;
+ assert(near(strike.hand,strike.start)&&near(strike.anchor,strike.hit)&&!near(strike.middle,strike.hit),JSON.stringify(strike));
+ assert.equal(strike.waiting,2);
+ assert(strike.products.length===2&&strike.products.every(p=>near(p,strike.hit)));
+ assert.match(strike.gold[0],/245, 183, 19/);assert.match(strike.gold[1],/255, 202, 70/);
  assert(await js(`['.deal.other','.electron','.product.aqueous','.glow','.transfer','.vanish','.play-ghost']
    .every(sel=>document.querySelector(sel))&&!document.querySelector('.other strong,.own .flip strong')&&
    document.querySelector('#hand-size').innerText==='1'&&document.querySelectorAll('.seat b')[1].innerText.startsWith('19 张')`),'双人 14 张全部给对手，不展示对手牌面');
+ await wait("!document.querySelector('[data-arriving],.reaction-step')");
+ const landed=await js(coord);
+ await delay(100);assert.notEqual(await js(coord),landed,'ion drift resumes after landing');
  await click('#record-btn');
  assert(await js("document.querySelector('#records').textContent.includes('玩家 2 摸 14 张')"));
  await click('#record-panel [data-dismiss]');
@@ -111,8 +133,39 @@ export async function testMotion({js,click,type,send,wait}){
  assert(await js("!document.querySelector('#env-modal').classList.contains('hidden')&&document.querySelector('#round').textContent==='3'"),'auto-end exactly once');
  await stage("s.solution=[c('Ag+',.5),c('O2^2-',.25)];s.solids=[];s.gases=[];");
  await click('#end-turn');await js("document.querySelector('#turn-atmosphere').value='air'");
- await click('#confirm-env');await click('#end-turn');
- assert(await js("['.product.gas','.product.solid','.glow.passive'].every(s=>document.querySelector(s))&&document.querySelector('#ap').innerText.includes('1.00')"));
+ await click('#confirm-env');
+ // On the same turn Ag⁺ and peroxide react, then the new Ag and O₂ participate
+ // in air oxidation. Compare screen positions, not just the presence of ghosts.
+ const phases=await js(`(()=>{
+  const q=s=>document.querySelector(s);
+  const center=n=>{const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]};
+  const [a,b]=[...document.querySelectorAll('#solution-cards .species-pill')].map(center);
+  q('#end-turn').click();
+  const pos=n=>[parseFloat(n.style.left),parseFloat(n.style.top)];
+  const path=phase=>{
+   const product=q('.product.'+phase),p=pos(product);
+   const frames=product.getAnimations()[0].effect.getKeyframes().map(k=>new DOMMatrix(k.transform));
+   const point=m=>[p[0]+m.m41,p[1]+m.m42];
+   const next=[...document.querySelectorAll('[data-step="2"]:is(.reagent,.partner)')].find(n=>n.textContent===product.textContent);
+   return {end:point(frames.at(-1)),next:pos(next),start:p,dy:frames.at(-1).m42,kick:frames[1].m41,
+    first:frames[2].m42-frames[1].m42,last:frames.at(-1).m42-frames.at(-2).m42};
+  };
+  return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],hit:pos(q('.glow.passive')),gas:path('gas'),solid:path('solid'),
+   second:pos(q('.glow.air-oxidation')),ap:q('#ap').innerText};
+ })()`);
+ const {gas,solid,mid,hit,second}=phases;
+ assert(near(hit,mid)&&near(hit,gas.start)&&near(hit,solid.start),JSON.stringify(phases));
+ assert(near(gas.end,gas.next)&&near(solid.end,solid.next));
+ assert(near(second,gas.end.map((v,i)=>(v+solid.end[i])/2)));
+ assert(gas.kick*solid.kick<0&&gas.dy<0&&solid.dy>0&&solid.last>solid.first);
+ assert.match(phases.ap,/1\.00/);
+ await wait("!document.querySelector('.reaction-step,[data-arriving]')");
+ const landedPhases=()=>js(`['gas','solid'].map(p=>document.querySelector('#'+p+'-cards .species-pill').style.transform)`);
+ const [gasBefore,solidBefore]=await landedPhases();
+ await delay(140);
+ const [gasAfter,solidAfter]=await landedPhases();
+ assert.notEqual(gasBefore,gasAfter,'gas continues drifting');
+ assert.equal(solidBefore,solidAfter,'precipitate rests in the solid layer');
  await click('#confirm-env');
  await wait("!document.querySelector('.fx-node')");
  console.log('Motion passed: wheels, touch, virtual slots, 12-seat deal, stack/split/win, pool, density, three manual levels, system override protection, draw privacy, transfer, cleanup');
@@ -226,14 +279,14 @@ export async function testCardPanel({js,click,type,send,wait}){
  await wait("document.querySelector('#mol-input').value==='0.37'");
  await hit('#play-card');
  assert(await js("document.querySelector('#hand .stack').dataset.mol==='1.25'&&document.querySelector('#capacity').textContent==='0.37'"));
- await hit('#hand .stack');await hit('[data-mol="0.01"]');await hit('#play-card');
+ await hit('#hand .stack');await hit('#modal .quick-values button[data-mol="0.01"]');await hit('#play-card');
  assert.equal(await js("document.querySelector('#capacity').textContent"),'0.38');
  await hit('#hand .card:last-child');
  assert.equal(await js("document.querySelectorAll('#digits .number-wheel:not([hidden])').length"),4);
  await type('#digit-1000','1');
  assert.equal(await js("document.querySelector('#mol-input').value"),'10.62');
  await hit('#play-card');assert(await js("!document.querySelector('#modal').hidden&&document.querySelector('#risk-warning').textContent.length>0"));
- await hit('[data-mol="max"]');await hit('#play-card');
+ await hit('#modal .quick-values button[data-mol="max"]');await hit('#play-card');
  assert.equal(await js("document.querySelector('#capacity').textContent"),'1.00');
  assert.equal(await js("document.querySelector('#round').textContent"),'2');
  await click('#confirm-env');
@@ -253,7 +306,7 @@ export async function testCardPanel({js,click,type,send,wait}){
  assert(await js("(()=>{const r=document.querySelector('#modal').getBoundingClientRect();return r.right<=document.documentElement.clientWidth&&r.bottom<=document.querySelector('#hand').getBoundingClientRect().top})()"));
  await hit('#hand .card:nth-child(2)');
  assert.equal(await js("document.querySelector('#modal-name').textContent"),'Cu²⁺');
- await hit('[data-mol="0.01"]');await hit('#play-card');
+ await hit('#modal .quick-values button[data-mol="0.01"]');await hit('#play-card');
  assert.equal(await js("document.querySelector('#solid-total').textContent"),'0.01 mol');
  await size(1240,790);
  await stage("s.solution=[c('Fe2+'),c('Na+')];");
@@ -579,7 +632,7 @@ export async function testLevels({js,click,type,send,wait}){
    const nodes=[...document.querySelectorAll('.reaction-step')];
    const timings=nodes.map(node=>{
     const a=node.getAnimations()[0].effect,t=a.getTiming();
-    const [first,second,,last]=a.getKeyframes();
+    const [,second]=a.getKeyframes(),last=a.getKeyframes().at(-1);
     const shift=k=>k?.transform?new DOMMatrix(k.transform):null;
     const dx=shift(second)?.m41,dy=shift(last)?.m42;
     return {i:+node.dataset.step,start:t.delay,end:t.delay+t.duration,dx,dy,
@@ -589,23 +642,24 @@ export async function testLevels({js,click,type,send,wait}){
    q('#record-btn').click();
    const steps=[...document.querySelectorAll('#records b')].map(e=>e.textContent.replace('总式　','')).reverse();
    q('#end-turn').click();
-   return {timings,draw,ghost,steps,turn:q('#round').textContent};
+   return {timings,draw,ghost,steps,stale:!!q('.reaction-step,.waiting-reactant,[data-arriving]'),turn:q('#round').textContent};
   })()`);
   assert.equal(result.steps.length,11);
+  assert(!result.stale,'new turn supersedes pending steps');
   assert.equal(result.turn,'2','engine advances while effects are playing');
   assert.equal(result.draw,level!=='off');assert.equal(result.ghost,level==='full');
   const times=result.timings;
   if(level==='off'){assert.equal(times.length,0);continue}
-  assert.deepEqual(times.filter(t=>t.cls.includes('reagent')).map(t=>t.title),result.steps.slice(0,8));
+  assert.deepEqual(times.filter(t=>t.cls.includes('reagent')).map(t=>t.title),result.steps.slice(0,6));
   assert(times.every(t=>t.pass));
   let end;
-  for(let i=1;i<=9;i++){
+  for(let i=1;i<=7;i++){
    const part=times.filter(t=>t.i===i);
    const from=Math.min(...part.map(t=>t.start)),until=Math.max(...part.map(t=>t.end));
-   assert(until-from>0&&until-from<=250);
+   assert.equal(until-from,i===7?700:1020);
    if(i>1)assert(from>=end&&from-end<=30);
    end=until;
-   if(i===9){assert.equal(part.length,1);assert.match(part[0].cls,/batch/);break}
+   if(i===7){assert.equal(part.length,1);assert.match(part[0].cls,/batch/);break}
    const [a,b]=part.filter(t=>t.cls.includes('product'));
    assert(part.some(t=>t.cls.includes('impact')));
    assert(part.some(t=>t.cls.includes('partner')));
@@ -623,7 +677,7 @@ export async function testLevels({js,click,type,send,wait}){
   assert.equal(fallback.length,1);assert.match(fallback[0],/summary/);
   await click('#confirm-env');
  }
- console.log('Motion levels passed: 11 real reactions, 8 ordered steps + batch, timings, phases, privacy fallback, nonblocking turns, draws, card fades and off');
+ console.log('Motion levels passed: 11 real reactions, 6 ordered steps + batch, timings, phases, privacy fallback, nonblocking turns, draws, card fades and off');
 }
 
 export async function testUtilityTurns({js,click,type,send,wait}){
