@@ -92,7 +92,7 @@
 
 **历史版本锚点**　早期交接时本地 `main` 与本地记录的 `origin/main` 同为 `d31a3cd`（提交说明 beta-0.1.1）。旧版分支 `backup/pre-vite-b6697a8` 位于 `b6697a8`。本机另有 `D:\Projects\Redox-Migration-b6697a8-1798774570728`，含 `00-playable` 至 `05-final` 六个目录，非最新工作区。需要比较旧版可用 `git worktree add --detach ../redox-before-vite backup/pre-vite-b6697a8`，不要重置当前目录。
 
-**最近变更风险**　一键启动已包含在 beta-0.1.1，Windows 整段端口保留的回退修复在此之后。前端选端口逻辑在 `vite.config.ts`，后端在 `src/server/server.ts`。先看 `git status -sb` 和未跟踪文件，不能只看 HEAD。启动器解析 Node 和 Vite 就绪日志，升级工具或改日志时验证端口选择与代理。`npm run server` 复用已有 `dist/client`，`npm start` 重新构建再用 Node 单端口托管。改共享代码后重启后端，避免 Vite 热更新后两端规则不同。
+**最近变更风险**　一键启动已包含在 beta-0.1.1，Windows 整段端口保留的回退修复在此之后。前端选端口逻辑在 `vite.config.ts`，后端在 `src/server/server.ts`。先看 `git status -sb` 和未跟踪文件，不能只看 HEAD。启动器解析 Node 和 Vite 就绪日志，升级工具或改日志时验证端口选择与代理。`npm run server` 复用已有 `dist/client`，`npm start` 重新构建再用 Node 单端口托管。`npm run server` 和 `start.bat` 通过 `watch-server.mjs` 监听 `src/server`、`src/shared` 下的 TypeScript 改动（排除自测），自动重启并固定首次选定的端口。重启会清空内存房间。`npm start` 与 `npm run serve` 不监听。`test:startup` 在隔离副本中验证修改共享规则和服务端后同一 Vite 代理能读到新逻辑。
 
 以下只在用户选择相应方向时立项。优先级是建议，未授权改规则。
 

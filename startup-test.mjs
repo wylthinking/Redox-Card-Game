@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm,copyFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,copyFile,cp,symlink,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -79,6 +79,56 @@ async function verifyProxy(base,port){
   await reader.cancel();
   console.log('npm run dev passed on '+base+' → '+port+' via POST + SSE');
 }
+// Edit only a disposable copy. Verify a real rule change through the same
+// Vite URL even when the API initially had to fall back to a different port.
+async function verifyWatch(){
+ const cwd=join(dir,'watch');
+ await cp(join(root,'src'),join(cwd,'src'),{recursive:true});
+ await cp(join(root,'dist/client'),join(cwd,'dist/client'),{recursive:true});
+ for(const file of ['watch-server.mjs','package.json','vite.config.ts','index.html','style.css'])
+  await copyFile(join(root,file),join(cwd,file));
+ await symlink(join(root,'node_modules'),join(cwd,'node_modules'),windows?'junction':'dir');
+ const env={...process.env,REDOX_DATA_DIR:dir,REDOX_NO_OPEN:'1',REDOX_TEST_VITE_CACHE:join(dir,'watch-cache'),NO_COLOR:'1'};
+ for(const key of ['ADMIN_PASSWORD','ADMIN_USERNAME','HOST','PORT'])delete env[key];
+ const child=spawn(process.execPath,[join(root,'start-dev.mjs')],{
+  cwd,env,windowsHide:true,detached:!windows,stdio:['ignore','pipe','pipe']
+ });
+ const exit=once(child,'exit');
+ let output='';
+ child.stdout.setEncoding('utf8').on('data',chunk=>output+=chunk);
+ child.stderr.resume();
+ async function ready(pattern){
+  for(let n=0;n<200;n++){
+   const match=output.match(pattern);
+   if(match)return match[1];
+   assert.equal(child.exitCode,null,'watch launcher exited');
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  throw Error('Backend reload timed out: '+pattern);
+ }
+ try{
+  const front=await ready(/前端就绪 (http:\/\/localhost:\d+)/);
+  const api=await ready(/后端就绪 (http:\/\/localhost:\d+)/);
+  const port=Number(new URL(api).port);
+  assert(port!==3000);
+  const post=()=>fetch(front+'/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({playerCount:2,aiCount:1,initialHand:25,ph:'acid',atmosphere:'air'})});
+  assert.equal((await post()).status,201);
+  for(const [path,from,to,status] of [
+   ['shared/engine.ts','Math.min(25,Math.floor(DECK_LIMIT','Math.min(24,Math.floor(DECK_LIMIT',400],
+   ['server/rooms.ts','validateInitialDeal(playerCount,initialHand)','validateInitialDeal(playerCount,4)',201]
+  ]){
+   const file=join(cwd,'src',path),old=await readFile(file,'utf8');
+   assert(old.includes(from));output='';
+   await writeFile(file,old.replace(from,to));
+   assert.equal(await ready(/开发监听已就绪 · API 端口 (\d+)/),String(port));
+   assert.equal((await post()).status,status);
+  }
+  await verifyProxy(front+'/',port);
+  console.log('Shared rules and server reload passed on the same Vite proxy and API port');
+ }finally{await stop(child,exit)}
+}
+
 async function verify(launcher,first){
  const env={...process.env,REDOX_DATA_DIR:dir,REDOX_LAUNCH:join(root,'start.bat')};
  for(const key of ['ADMIN_PASSWORD','ADMIN_USERNAME','HOST','PORT'])delete env[key];
@@ -149,6 +199,7 @@ try{
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);
  await verify('node server.js',false);
  await verify('npm run server',false);
+ await verifyWatch();
 }finally{
  for(const server of held)server.close();
  await rm(dir,{recursive:true,force:true,maxRetries:4});

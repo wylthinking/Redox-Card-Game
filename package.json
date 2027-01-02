@@ -2,7 +2,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "server": "tsx src/server/server.ts",
+    "server": "node watch-server.mjs",
     "check": "tsc --noEmit",
     "build": "vite build && tsc --noEmit && tsc -p tsconfig.server.json",
     "preserve": "node check-build.mjs",

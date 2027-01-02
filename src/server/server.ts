@@ -91,14 +91,16 @@ function listen(host:string,port:number):Promise<http.Server> {
   });
 }
 async function start() {
-  const override=process.env.PORT?.trim();
+  const dev=process.env.REDOX_DEV_WATCH==='1'&&!!process.send;
+  const pinned=dev?process.env.REDOX_DEV_PORT:undefined;
+  const override=pinned||process.env.PORT?.trim();
   const requestedHost=process.env.HOST?.trim();
   const host=requestedHost==='localhost'?undefined:requestedHost;
   if(override&&(!/^\d+$/.test(override)||Number(override)<1||Number(override)>65535))
     throw Error('PORT 必须是 1–65535 之间的整数。');
   // Some Windows ephemeral ranges include ports blocked by browser fetch.
   await initAccounts();
-  const fixed=override&&Number(override)!==3000;
+  const fixed=!!pinned||override&&Number(override)!==3000;
   const ports=fixed?[Number(override)]:[3000,3001,3002,...Array.from({length:16},()=>randomInt(20000,49000))];
   for(const port of ports){
     let primary:http.Server;
@@ -113,6 +115,7 @@ async function start() {
           if(!hasCode(error,'EAFNOSUPPORT','EADDRNOTAVAIL'))throw error;
         }
       }
+      if(dev)process.send({type:'listening',port:actual});
       console.log('REDOX Lab: http://localhost:'+actual);
       console.log('Health: http://localhost:'+actual+'/api/health');
       if(actual>3002)console.log('Vite 开发代理请指定 REDOX_API_PORT='+actual);
