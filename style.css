@@ -725,6 +725,10 @@ html[data-motion=off] dialog::backdrop{transition:none!important}
  background:radial-gradient(circle,var(--reaction-core) 4%,var(--reaction-flash) 34%,transparent 71%);
  box-shadow:none
 }
+.fx-node.glow.reaction-step.air-oxidation{
+ background:radial-gradient(circle,#fff0b8d9 4%,#ffb347a6 31%,#ff921f4d 53%,transparent 72%);
+ box-shadow:0 0 32px #ffa53945
+}
 .fx-node.reaction-step.transfer{
  margin:0;translate:-50% -150%;white-space:nowrap;height:25px;
  background:var(--reaction-flash);color:white

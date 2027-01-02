@@ -1,6 +1,7 @@
 import {isRoomView} from './src/shared/protocol.ts';
 import {bombPair} from './src/shared/bomb.ts';
-import {createGame,makeCard,playCard,endTurn,uraniumElement,normalizeSpeciesForEnvironment,setEnvironment} from './src/shared/engine.ts';
+import {createGame,makeCard,playCard,endTurn,uraniumElement,normalizeSpeciesForEnvironment,setEnvironment,stableForm} from './src/shared/engine.ts';
+import {SPONTANEOUS_REACTIONS} from './src/shared/half-reactions.ts';
 import {recordsCSV} from './src/shared/records.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -155,6 +156,34 @@ await withServer(async origin=>{
   assert.equal((await fetch(api+path)).status,404);
   console.log('联机通过', {playerCount,aiCount,split:!!card,revision:view.revision});
  }
+ // An ordinary whole-card play hands off automatically. Both seats must
+ // see the same capped air event, including after a fresh SSE connection.
+ let airVerified=false;
+ for(let attempt=0;attempt<30&&!airVerified;attempt++){
+  const host=await post('',{playerCount:2,aiCount:0,initialHand:25,ph:'acid',atmosphere:'air',nickname:'A'},null,201);
+  const path='/'+host.code,peer=await post(path+'/join',{nickname:'B'});
+  for(const m of [host,peer])await post(path+'/ready',{ready:true},m);
+  await post(path+'/start',{},host);
+  const a=await stream(host);let view=await a.next();
+  const target=view.state.hands[0].find(c=>['Cu+','Fe2+','NO2-','I-'].includes(c.species.formula));
+  if(target){
+   for(const action of [{type:'env',ph:'acid',atmosphere:'air'},{type:'playCard',cardId:target.id,mol:1}]){
+    await post(path+'/action',{...action,revision:view.revision},host);view=await a.next();
+   }
+   const b=await stream(peer),other=await b.next();
+   const rows=s=>s.logs.filter(r=>r.type==='air-oxidation');
+   assert.equal(view.state.turn,2);assert.equal(view.state.actionPoints,1);
+   assert.equal(rows(view.state).length,1);assert.deepEqual(rows(view.state),rows(other.state));
+   const [row]=rows(other.state);
+   assert.equal(row.consumed[target.species.formula],.1);assert.equal(row.reward,0);
+   assert.deepEqual(other.state.hands[0],{count:24});assert.equal(other.state.hands[1].length,25);
+   const csv=recordsCSV(other.state.logs,String);
+   assert(csv.includes('air-oxidation')&&!csv.includes('chain')&&!csv.includes(target.id));
+   await b.close();airVerified=true;
+  }
+  await post(path+'/leave',{},host);await a.close();
+ }
+ assert(airVerified);console.log('联机空气氧化上限、公开记录与重连通过');
  // Use only public APIs. Deal until a host has uranium and a legal upgrade.
  let testedUranium=false;
  for(let attempt=0;attempt<80&&!testedUranium;attempt++){
@@ -166,7 +195,7 @@ await withServer(async origin=>{
   let view=await streamA.next();
   const hand=view.state.hands[0];
   const uranium=hand.find(c=>c.species.formula==='铀');
-  const target=hand.find(c=>['Fe','Zn','Ag','Na','Cl','S','O'].includes(c.templateName)&&c.templateType!=='UTILITY');
+  const target=hand.find(c=>uraniumElement(c));
   if(uranium&&target){
    const act=(intent,status=200)=>post(path+'/action',{...intent,revision:view.revision},host,status);
    await act({type:'env',ph:'acid',atmosphere:'inert'});view=await streamA.next();
@@ -188,7 +217,20 @@ await withServer(async origin=>{
    assert(recordsCSV(view.state.logs,()=> 'A').includes('跃迁为'));
    assert.equal(other.state.turn,2);assert.equal(other.state.deckCount,180);
    assert.deepEqual(other.state.hands[0],{count:9});
-   await streamB.close();testedUranium=true;
+   assert.equal(view.state.pendingUranium,null);
+   const otherTarget=other.state.hands[1].find(c=>uraniumElement(c));
+   if(otherTarget){
+    assert.deepEqual(other.state.pendingUranium,{player:1});
+    await post(path+'/action',{type:'env',ph:'acid',atmosphere:'air',revision:other.revision},peer,400);
+    await post(path+'/action',{type:'uraniumChoice',cardId:otherTarget.id,revision:other.revision},peer);
+    const hidden=await streamA.next(),visible=await streamB.next();
+    assert(visible.state.envSwitchAvailable&&!visible.state.pendingUranium);
+    assert(visible.state.logs.some(l=>l.privatePlayer===1&&l.text.includes('永久跃迁')));
+    assert(!hidden.state.logs.some(l=>l.privatePlayer===1));
+    assert(!JSON.stringify(hidden).includes(otherTarget.id));
+    testedUranium=true;
+   }
+   await streamB.close();
   }
   await post(path+'/leave',{},host);await streamA.close();
  }
@@ -218,7 +260,11 @@ await withServer(async origin=>{
    const utility=(h,kind)=>h.find(c=>c.species.formula===kind);
    const sodium=bombPair(hostHand),counter=bombPair(other);
    const uranium=utility(other,'铀'),target=other.find(c=>uraniumElement(c));
-   const liquid=hostHand.find(c=>c.species.charge!==0),distill=utility(hostHand,'蒸馏');
+   // A charged card may become a gas or yield <1 mol after acid normalization.
+   const liquid=hostHand.find(({species:s})=>s.state==='aqueous'&&s.charge!==0&&
+    stableForm({env},s.formula)[0]===s.formula&&
+    !SPONTANEOUS_REACTIONS.some(r=>r.environment===env.ph&&r.reductant===s.formula));
+   const distill=utility(hostHand,'蒸馏');
    if(!defended&&counter&&liquid&&distill){
     await send(host,env);await send(host,{type:'playCard',cardId:liquid.id,mol:1});
     assert.equal(a.state.currentPlayer,1);assert.equal(a.state.turn,2);
@@ -226,7 +272,9 @@ await withServer(async origin=>{
     await send(host,{type:'endTurn'},409);
     await send(peer,env);await send(peer,{type:'endTurn'});
     assert.equal(b.state.turn,3);assert.equal(b.state.hands[1].length,other.length);
-    await send(host,env);await send(host,{type:'utility',cardId:distill.id});
+    await send(host,env);
+    assert.deepEqual(a.state.solution.map(c=>[c.species.formula,c.mol]),[[liquid.species.formula,1]]);
+    await send(host,{type:'utility',cardId:distill.id});
     assert.equal(a.state.pendingDefense.player,1);assert.deepEqual(a.state.pendingDefense,b.state.pendingDefense);
     const replay=await stream(peer);assert.deepEqual(await replay.next(),b);await replay.close();
     const block={type:'block',...counter};
@@ -234,7 +282,8 @@ await withServer(async origin=>{
     await send(peer,{...block,sodiumId:liquid.id},400);
     await send(peer,block);
     assert(!a.state.pendingDefense);assert.equal(a.state.currentPlayer,1);
-    assert.equal(a.state.deckCount,150);assert.equal(b.state.hands[1].length,23);
+    assert.equal(a.state.deckCount,148);assert.equal(b.state.hands[1].length,24);
+    assert.equal(a.state.hands[0].length,24);assert.equal(a.state.logs.filter(l=>l.playedCard==='王炸抵挡'&&l.type==='draw').length,2);
     assert(a.state.logs.some(l=>l.bomb?.kind==='block'));
     await send(peer,block,400);
     defended=true;
@@ -252,12 +301,15 @@ await withServer(async origin=>{
      playCard(test,0,y.id);
      if(test.actionPoints>=2){first=x;second=y;break outer}
     }
-    if(!first)continue;
+    const follow=hostHand.find(c=>c!==first&&c!==second&&uraniumElement(c));
+    if(!first||!follow)continue;
     const bomb={type:'bomb',...sodium};
     await send(host,bomb,400);await send(host,env);await send(host,bomb,400);
     await send(host,{type:'playCard',cardId:first.id,mol:1});assert.equal(a.state.currentPlayer,1);
     await send(peer,env);await send(peer,{type:'utility',cardId:uranium.id});
     await send(peer,{type:'uraniumChoice',cardId:target.id});
+    assert(a.state.pendingUranium&&!b.state.pendingUranium);
+    await send(host,{type:'uraniumChoice',cardId:follow.id});
     await send(host,env);await send(host,{type:'playCard',cardId:second.id,mol:1});
     assert(a.state.actionPoints>=2);
     const deck=a.state.deckCount,size=a.state.hands[0].length;
@@ -267,12 +319,14 @@ await withServer(async origin=>{
     assert.equal(a.state.solution.length+a.state.gases.length+a.state.solids.length,0);
     for(const v of [a,b]){
      assert(v.state.logs.some(l=>l.bomb?.kind==='clear'&&l.bomb.uranium));
-     const changes=v.state.logs.filter(l=>l.bomb?.kind==='valence');
+     assert(!v.state.uraniumTurns.some(Boolean)&&!v.state.ownUranium.length&&!v.state.pendingUranium);
+     const changes=v.state.logs.filter(l=>l.bomb?.kind==='atom');
+     assert.equal(recordsCSV(v.state.logs,String).split('铀原子').length,3);
      assert.equal(changes.length,2);assert(changes.every(l=>l.privatePlayer===v.state.seat));
     }
     active=true;
    }
   }finally{await post(path+'/leave',{},host);await A.close();await B.close()}
  }
- assert(active&&defended);console.log('联机王炸通过 · 真实反应赚取额度、铀变价隐私、抵挡重连、越权与重放拒绝');
+ assert(active&&defended);console.log('联机王炸通过 · 真实反应赚取额度、铀原子升降隐私、抵挡重连、越权与重放拒绝');
 });

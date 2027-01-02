@@ -1,5 +1,5 @@
 import {createServer as createVite} from 'vite';
-import {testMenu,testMotion,testCardPanel,testLevels} from './motion-test.mjs';
+import {testMenu,testMotion,testCardPanel,testLevels,testUtilityTurns} from './motion-test.mjs';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -502,23 +502,25 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
    if(kind==='逆转'){
     if(!q('#direction-label').getAnimations().length)throw Error('direction feedback');
    }else if(kind==='铀'){
-    if(!q('.orbit')||!q('.u-clock'))throw Error('uranium clock');
+    if(!q('.orbit')||!q('.u-clock')||!q('.uranium-choice button'))throw Error('uranium clock');
+    click('.uranium-choice button');
    }else if(kind==='通氟'||kind==='加钠'){
     if(document.querySelectorAll('.wave').length!==2||!q('.blast')||!q('.arena .species-pill')
        ||!q(kind==='通氟'?'.cold-flash':'.sodium'))throw Error(kind+' wave');
    }else if(!q('.evaporate'))throw Error(kind+' clear');
-   out.push([kind,q('.seat b').innerText.split(' ')[0],q('#deck-count').innerText,!!q('#env-modal').offsetWidth]);
+   out.push([kind,q('.seat b').innerText.split(' ')[0],q('#deck-count').innerText,!q('#env-modal').classList.contains('hidden')]);
+   if(kind==='逆转')click('#end-turn');
    click('#confirm-env');
   }
   return out;
  })()`);
  for(const [kind,count,deck,next] of runUtilities){
   const mass=['通氟','加钠'].includes(kind);
-  assert.deepEqual([+count,+deck,next],[mass||kind==='逆转'?5:4,mass?176:kind==='逆转'?179:180,true],kind);
+  assert.deepEqual([+count,+deck,next],[mass||kind==='逆转'?5:4,mass?176:kind==='逆转'?179:180,kind!=='逆转'],kind);
  }
  assert.equal(runUtilities.length,7);
  await click('#learn-btn');await click('#info-tab');
- await click('#end-turn');await js("document.querySelector('#turn-ph').value='base'");
+ await click('#end-turn');await click('.uranium-choice button');await js("document.querySelector('#turn-ph').value='base'");
  await click('#confirm-env');
  assert(await js("document.getElementById('half-count').innerText.includes('极碱')"));
  assert.equal(await js("document.querySelectorAll('#half-list article').length"),await js("(async()=> (await import('/src/shared/half-reactions.ts')).HALF_REACTIONS.filter(h=>h.environment==='base').length)()"));
@@ -574,6 +576,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  assert(exported[2].includes('MnO4-')&&exported[2].includes('1.85')&&exported[2].includes('Fe3+'));
  console.log('7 utility clicks, empty defaults, host hands, action choices, half filters, drag/fold, CSV passed');
  await click('#restart');await testMotion({js,click,type,send,wait});await testCardPanel({js,click,type,send,wait});
+ await testUtilityTurns({js,click,type,send,wait});
  await testLevels({js,click,type,send,wait});
  console.log('Browser passed: burst continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, digit wheels, mobile, room, reload, local, AI');
 }));

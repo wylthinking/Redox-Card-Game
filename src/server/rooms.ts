@@ -52,7 +52,7 @@ export function snapshot(r:RoomState,m:RoomPlayer){
  const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
  view.state={env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns,
   pendingDefense:s.pendingDefense?{player:s.pendingDefense.player,kind:s.pendingDefense.kind,count:s.pendingDefense.count}:null,
-  ownUranium:s.uraniumEffects.filter(e=>e.player===m.seat).map(({cardId,remaining})=>({cardId,remaining})),
+  ownUranium:s.uraniumEffects.filter(e=>e.player===m.seat&&e.cardId).map(({cardId,remaining})=>({cardId,remaining})),
   drawCounts:r.drawCounts??[],turn:s.turn,seat:m.seat,deckCount:s.deck.length,logs:s.logs.filter(x=>x.privatePlayer===undefined||x.privatePlayer===m.seat),
   hands:s.hands.map((h,i)=>i===m.seat?h:{count:h.length}),
   pendingUranium:s.pendingUranium?.player===m.seat?{player:m.seat}:null};

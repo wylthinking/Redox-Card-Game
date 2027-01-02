@@ -1,9 +1,10 @@
+import {utilityHelp} from './ui/card-study.ts';
 import {ENVIRONMENT_FORMS} from '../shared/chem-data.ts';
 import {setPanelVisible} from './ui/dialogs.ts';
 import {motionLevel} from './preferences.ts';
 import {exportCSV} from './records.ts';
 import {HALF_REACTIONS,directedHalf,SPONTANEOUS_THRESHOLD} from '../shared/half-reactions.ts';
-import {availableActions,type TableView,type TableAction} from '../shared/engine.ts';
+import {AIR_LIMIT,AIR_THRESHOLD,availableActions,type TableView,type TableAction} from '../shared/engine.ts';
 import type {RecordEvent} from '../shared/types.ts';
 import {actorName,amounts,environmentName,halfText} from '../shared/records.ts';
 
@@ -82,7 +83,8 @@ export function detailRow(r:RecordEvent,name:(i:number)=>string){
    node('p','消耗　'+amounts(r.consumed)+' mol'),node('p','生成　'+amounts(r.produced)+' mol'));
  }else box.append(node('p',r.text));
  if(r.type==='spontaneous')box.append(node('small','环境自发 · 无奖励、不塞牌'));
- if(r.burst||r.passive)box.append(node('small',(r.burst?'爆仓':'被动')+' · 无奖励'));
+ if(r.type==='air-oxidation')box.append(node('small','空气缓慢氧化 · 无奖励、不塞牌'+(r.burst?' · 爆仓':'')));
+ else if(r.burst||r.passive)box.append(node('small',(r.burst?'爆仓':'被动')+' · 无奖励'));
  return box;
 }
 export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:TableAction)=>void){
@@ -103,7 +105,11 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
    note.append(node('p',(k===.5?'2 ':'')+from+' → '+(k===2?'2 ':'')+to));
   }
   note.append(node('small','形式水解单向。确认环境或主动连锁结束后，剩余单质金属可与环境自发析氢（ΔE° > '+SPONTANEOUS_THRESHOLD.toFixed(2)+' V），无奖励、不塞牌。'));
-  el('half-list').replaceChildren(note,...halves.map(h=>{
+  note.append(node('small','换人时若为空气，O₂ 最多氧化合计 '+AIR_LIMIT.toFixed(2)+' mol 物种（ΔE° > '+AIR_THRESHOLD.toFixed(2)+' V），无奖励、不塞牌。稀有气体跳过。'));
+  const utilities=document.createElement('details');
+  utilities.append(node('summary','功能牌与王炸抵挡'));
+  for(const [name,text] of Object.entries(utilityHelp))utilities.append(node('p',name+' · '+text));
+  el('half-list').replaceChildren(note,utilities,...halves.map(h=>{
    const item=node('article');item.append(node('strong',h.element+' · '+h.from+' / '+h.to),node('p',halfText(directedHalf(h))));
    return item;
   }));
@@ -124,6 +130,8 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
      row.append(node('strong','#'+(a.index+1)+'　'+c.species.formula+(a.type==='card'?' · '+c.mol.toFixed(2)+' mol':'')));
     }
    }
+   const help=a.type==='block'?'王炸抵挡':a.type==='bomb'?'王炸':a.type==='utility'&&Array.isArray(hand)?hand[a.index].species.formula:'';
+   if(utilityHelp[help])row.append(node('small',utilityHelp[help]));
    const btn=node('button',a.label);
    btn.disabled=!!a.reason;
    if(a.reason){btn.title=a.reason;btn.append(node('small',a.reason))}

@@ -82,7 +82,8 @@ function reaction(record:Step,old:Layout,next:Layout,start:Point,index:number,de
   {transform:'scale(.7)',opacity:1},
   {transform:shift(mid.x-donor.x,mid.y-donor.y-8),opacity:0}
  ],impact,delay,'ease-in');
- flash(mid,index,delay+impact-12,passive?'passive':'impact',95);
+ const air=record.type==='air-oxidation';
+ flash(mid,index,delay+impact-12,air?'passive air-oxidation':passive?'passive':'impact',air?150:95);
  if(record.electronTransfer!=null&&record.deltaE!=null){
   const label=marker('transfer',mid,index,record.electronTransfer.toFixed(2)+' mol e⁻ · '+record.deltaE+' V');
   fly(label,[{opacity:0},{opacity:1,offset:.16},{opacity:1,offset:.72},{opacity:0}],step-impact,delay+impact);
@@ -115,7 +116,10 @@ function timeline(records:RecordEvent[],old:Layout,next:Layout,start:Point,delay
   if(complete(row))reaction(row,old,next,start,i,time,positions);
   else flash(pool(),i,time,'summary',batch);
  }
- if(rows.length>limit)flash(pool(),limit,delay+limit*(step+gap),'batch',batch);
+ if(rows.length>limit){
+  const air=rows.slice(limit).some(r=>r.type==='air-oxidation');
+  flash(pool(),limit,delay+limit*(step+gap),air?'batch air-oxidation':'batch',batch);
+ }
  return rows.length>0;
 }
 export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,origin?:DOMRect,sweeping=false){
@@ -136,7 +140,7 @@ export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,ori
  if(utility==='逆转'){
   animate(byId('direction-label'),[{transform:'rotate(0)'},{transform:'rotate(360deg)'}],460);
   pulse(document.querySelector('.seat.active'));
- }else if(utility==='铀'&&document.querySelector('.u-clock')){
+ }else if(records.some(r=>r.playedCard==='铀'&&r.playedMol===1)&&document.querySelector('.u-clock')){
   fly(effect('orbit',pool(),'铀 · 5 回合'),[{scale:.65,opacity:0},{scale:1,opacity:1},{scale:1.2,opacity:0}],950);
  }else if(blast||records.some(r=>r.utility&&r.consumed))scatter(old,utility);
  if(burst){

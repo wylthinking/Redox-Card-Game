@@ -4,6 +4,12 @@ import {stableForm,type TableView} from '../../shared/engine.ts';
 import {halfText} from '../../shared/records.ts';
 import type {Card,Environment} from '../../shared/types.ts';
 
+export const utilityHelp:Record<string,string>={
+ '逆转':'本人摸 1 张（不可抵挡），反转方向，继续自己出牌。额度用完请手动结束。',
+ '铀':'自己立即选一张永久升变，随后 5 回合每位当前玩家各选一张。无目标跳过，保留原牌余量。',
+ '王炸抵挡':'消耗加钠和通氟，不扣额度。停止剩余加牌，清场后全员各摸 1 张，不获得回合。有铀则清除并触发全员原子升降。',
+ '王炸':'消耗 2.00 mol，清场、全员各摸 1 张并结束回合。有铀则清除，每人从不同物种中随机选一张升一元素、一张降一元素。'
+};
 export function studyFor(card:Card,env:Environment){
  const formula=card.species.formula;
  const [stable]=stableForm({env},formula);
@@ -21,6 +27,11 @@ export function renderStudy(box:HTMLElement,card:Card,s:TableView){
  const label=s.env.ph==='acid'?'极酸 · pH 0':'极碱 · pH 14';
  box.replaceChildren(el('strong',label+'　'+formula+(formula===stable?'':' → '+stable)));
  if(SPECIAL_REACTIONS[formula])box.append(el('p','先单向水解为 '+SPECIAL_REACTIONS[formula][0]+'，切换环境不会脱水还原。'));
+ if(card.templateType==='UTILITY'){
+  if(utilityHelp[formula])box.append(el('p',utilityHelp[formula]));
+  if(['加钠','通氟'].includes(formula))box.append(el('p',utilityHelp['王炸']));
+  if(!['逆转','铀'].includes(formula))box.append(el('p','王炸抵挡 · '+utilityHelp['王炸抵挡']));
+ }
  const pair=Object.entries(REVERSIBLE_FORMS).find(([acid,[base]])=>stable===acid||stable===base);
  if(pair){
   const [acid,[base,ratio]]=pair;

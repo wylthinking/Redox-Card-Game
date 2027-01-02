@@ -180,6 +180,25 @@ export async function testCardPanel({js,click,type,send,wait}){
  await hit('#table-motion-btn');assert.deepEqual(await js(prefs),saved);
  await wait("document.querySelector('#solution-cards').dataset.motion==='moving'");
  console.log('Table settings sync and lite top-left flow with merged sizes passed at 360/1366');
+ await stage("s.hands[0]=[c('铀'),c('Fe3+'),c('Ag+')];s.hands[1]=[c('Na+'),c('Ag+')];s.solution=[c('Fe2+')];");
+ await click('#hand .utility-card');await click('#play-card');
+ assert.deepEqual(await js("[...document.querySelectorAll('.uranium-choice button')].map(b=>b.textContent)"),['#2 · Fe3+ · Fe → Cu · 1.00 mol']);
+ await click('.uranium-choice button');
+ assert(await js("document.querySelector('.uranium-choice button').innerText.includes('Na → Mg')"));
+ await click('.uranium-choice button');
+ await js("document.querySelector('#turn-atmosphere').value='air'");
+ await click('#confirm-env');await click('#end-turn');
+ assert(await js("!!document.querySelector('.glow.air-oxidation')&&document.querySelector('#capacity').textContent==='1.00'"));
+ assert.equal(await js("document.querySelector('#hand .radioactive .card-symbol').textContent"),'Cu²⁺');
+ await click('.uranium-choice button');
+ await click('#confirm-env');
+ assert.equal(await js("document.querySelector('#hand .radioactive .card-symbol').textContent"),'Zn²⁺');
+ await click('#record-btn');
+ const reportAir=await js("document.querySelector('#records').innerText");
+ assert.equal(reportAir.split('空气缓慢氧化').length,2);
+ assert(reportAir.includes('Fe2+ 0.10')&&reportAir.includes('Fe3+ 0.10')&&reportAir.includes('无奖励、不塞牌'));
+ await click('#record-panel [data-dismiss]');
+ console.log('Air glow, 0.10 mol record, uranium Fe → Cu and terminal Ag passed');
  await stage("s.hands[0]=[c('Fe2+'),c('Fe2+',.62),c('Zn2+'),c('逆转'),c('Na+',12.34)];");
  await click('#record-btn');await click('#learn-btn');
  await hit('#hand .stack');
@@ -268,13 +287,13 @@ export async function testCardPanel({js,click,type,send,wait}){
  await stage("s.hands[0]=[c('过滤'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solids=[c('Cu',8)];");
  await hit('#hand .utility-card');await hit('#play-card');
  assert(await js("document.querySelector('#defense-text').innerText.includes('8 张')"));
- await hit('#block-btn');await click('#confirm-env');
- assert(await js("document.querySelector('#hand-size').innerText==='1'&&document.querySelector('#deck-count').innerText==='190'"));
+ await hit('#block-btn');await wait("!document.querySelector('.sweep')");await click('#confirm-env');
+ assert(await js("document.querySelector('#hand-size').innerText==='2'&&document.querySelector('#deck-count').innerText==='188'"));
  await stage("s.hands[0]=[c('蒸馏'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solution=[c('Fe2+',3)];",'acid','1');
  await hit('#hand .utility-card');await hit('#play-card');
  await delay(450);assert(await js("document.querySelector('#reaction-state').innerText.includes('抵挡')"));
- await wait("document.querySelectorAll('.seat b')[1].innerText.startsWith('1 张')");
- assert.equal(await js("document.querySelector('#deck-count').innerText"),'190');
+ await wait("document.querySelectorAll('.seat b')[1].innerText.startsWith('2 张')");
+ assert.equal(await js("document.querySelector('#deck-count').innerText"),'188');
  await stage("s.solution=[c('Fe2+',.01),c('Cl-',10)];s.solids=[c('Cu')];s.gases=[c('O2')];");
  for(const [width,height] of [[320,690],[360,740],[740,360],[768,690],[1366,800],[1920,927]]){
   await size(width,height);await delay(200);
@@ -606,4 +625,61 @@ export async function testLevels({js,click,type,send,wait}){
   await click('#confirm-env');
  }
  console.log('Motion levels passed: 11 real reactions, 8 ordered steps + batch, timings, phases, privacy fallback, nonblocking turns, draws, card fades and off');
+}
+
+export async function testUtilityTurns({js,click,type,send,wait}){
+ await send('Emulation.setDeviceMetricsOverride',{width:1280,height:820,deviceScaleFactor:1,mobile:false});
+ const stage=async(players,code)=>{
+  await click('#settings-btn');await type('#player-count',String(players));await type('#ai-count','0');await click('#start-game');
+  await js(`(async()=>{
+   const {localTransport:t}=await import('/src/client/transport.ts'),{makeCard:c}=await import('/src/shared/engine.ts');
+   const dispatch=t.dispatch;
+   t.dispatch=function(s,a){
+    t.dispatch=dispatch;
+    const hand=(...fs)=>fs.map(f=>c(f));
+    ${code}
+    return dispatch.call(this,s,a);
+   };
+   document.querySelector('#turn-atmosphere').value='inert';
+  })()`);
+  await click('#confirm-env');
+ };
+ const play=async()=>{await click('#hand .utility-card');await click('#play-card')};
+ await stage(2,"s.hands[0]=hand('逆转','逆转','Na+');s.actionPoints=3;s.deck=s.deck.map(c=>({...c,templateType:'UTILITY',templateName:'过滤'}));");
+ await click('#hand .utility-card');await click('#study-tab');
+ assert(await js("document.querySelector('#study-pane').innerText.includes('继续自己出牌')"));
+ await click('#play-tab');await click('#play-card');
+ assert(await js("document.querySelector('#direction-label').innerText.includes('逆时针')&&document.querySelector('#ap').innerText.includes('2.00')"));
+ await play();await click('#record-btn');
+ assert(await js("document.querySelector('#direction-label').innerText.includes('顺时针')&&document.querySelector('#round').textContent==='1'&&document.querySelector('#hand-size').innerText==='3'"));
+ await click('#record-panel [data-dismiss]');
+ await click('#hand .card');await type('#mol-input','0.37');await click('#play-card');
+ assert.equal(await js("document.querySelector('#capacity').textContent"),'0.37');
+ await stage(2,"s.hands=[hand('铀','Zn2+','Ag'),hand('Ag+')];");
+ await click('#hand .utility-card');await click('#study-tab');
+ assert(await js("document.querySelector('#study-pane').innerText.includes('永久升变')"));
+ await click('#play-tab');await click('#play-card');await click('.uranium-choice button');
+ for(let i=0;i<5;i++){
+  assert(await js("!document.querySelector('#env-modal').classList.contains('hidden')"));
+  await click('#confirm-env');await click('#end-turn');
+ }
+ await click('#confirm-env');await click('#record-btn');
+ assert(await js("!document.querySelector('.u-clock')&&document.querySelector('#hand').innerText.includes('Ag⁺')&&document.querySelector('#round').textContent==='7'"));
+ await click('#record-panel [data-dismiss]');
+ await stage(4,`s.hands=[hand('铀','洗气','Fe3+','Na+'),hand('NO3-','Na+'),hand('加钠','通氟','Fe2+','Cu+'),hand('Zn','Ag+')];
+  s.deck=s.deck.map(c=>({...c,templateType:'UTILITY',templateName:'过滤'}));
+  s.solution=hand('Na+');s.gases=[c('O2',7)];s.solids=hand('S');s.actionPoints=3;`);
+ await play();await click('.uranium-choice button');
+ await click('#hand .utility-card');await click('#study-tab');
+ assert(await js("document.querySelector('#study-pane').innerText.includes('停止剩余加牌')"));
+ await click('#play-tab');await click('#play-card');
+ assert(await js("document.querySelector('#defense-text').innerText.startsWith('玩家 1 使用洗气')&&document.querySelector('#defense-text').innerText.includes('全员各摸 1 张')"));
+ await click('#block-btn');
+ await wait("!document.querySelector('.sweep')");
+ assert.deepEqual(await js("[...document.querySelectorAll('.seat b')].map(n=>parseInt(n.innerText))"),[3,8,3,3]);
+ assert(await js("!document.querySelector('.u-clock,.arena .species-pill')&&document.querySelector('#round').textContent==='1'&&!document.querySelector('#end-turn').disabled"));
+ await click('#record-btn');
+ assert.equal(await js("document.querySelector('#records').innerText.split('铀原子').length-1"),8);
+ await click('#record-panel [data-dismiss]');
+ console.log('Table passed: double reverse, permanent upgrade after 5 turns, four-seat mid-queue defense and atomic shifts');
 }

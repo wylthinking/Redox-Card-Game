@@ -22,7 +22,7 @@ const definitions:Record<string,SpeciesRow[]> = {
 };
 
 export const TEMPLATE_COUNTS:Record<'utility'|'element'|'compound',Record<string,number>> = {utility:{'通氟':4,'加钠':4,'蒸馏':8,'过滤':8,'洗气':6,'逆转':5,'铀':5},element:{Fe:8,Cu:6,Zn:6,Na:8,Ag:4,Cl:6,S:6,I:6,O:10},compound:{N_mO_n:18,S_mO_n:15,Mn_mO_n:15,Cr_mO_n:12,Cl_mO_n:15,P_mO_n:12,I_mO_n:13}};
-export const ELEMENT_ORDER = ['H','N','O','Na','Mg','Al','P','S','Cl','Cr','Mn','Fe','Ag','Zn','Cu'];
+export const ELEMENT_ORDER = ['H','N','O','Na','Mg','Al','P','S','Cl','Cr','Mn','Fe','Cu','Zn','Ag'];
 export const UTILITY_CARDS = ['通氟','加钠','蒸馏','过滤','洗气','逆转','铀'];
 export const SPECIES_DB:Record<string,Species> = {};
 export const FORMULA_TEMPLATE:Record<string,string> = {};
@@ -41,7 +41,7 @@ for (const [formula,state,charge,oxidationStates,element] of [
  ['Mg(OH)2','solid',0,{Mg:2,O:-2,H:1},'Mg'],['Cu(OH)2','solid',0,{Cu:2,O:-2,H:1},'Cu'],['Ag2O','solid',0,{Ag:1,O:-2},'Ag'],['Cr(OH)2','solid',0,{Cr:2,O:-2,H:1},'Cr'],
  ['Al(OH)4-','aqueous',-1,{Al:3,O:-2,H:1},'Al'],['Zn(OH)4^2-','aqueous',-2,{Zn:2,O:-2,H:1},'Zn'],
 ] satisfies SpeciesRow[]) SPECIES_DB[formula]={formula,state,charge,oxidationStates,template:null,acidE0:null,baseE0:null};
-export const URANIUM_SPECIES:Record<string,string>={H:'H2',N:'NO3-',O:'O2',Na:'Na+',Mg:'Mg2+',Al:'Al3+',P:'PO4^3-',S:'SO4^2-',Cl:'ClO4-',Cr:'CrO4^2-',Mn:'MnO4-',Fe:'Fe3+',Ag:'Ag+',Zn:'Zn2+',Cu:'Cu2+'};
+export const URANIUM_SPECIES:Record<string,string>={H:'H2',N:'NO3-',O:'O2',Na:'Na+',Mg:'Mg2+',Al:'Al3+',P:'PO4^3-',S:'SO4^2-',Cl:'ClO4-',Cr:'CrO4^2-',Mn:'MnO4-',Fe:'Fe3+',Cu:'Cu2+',Zn:'Zn2+',Ag:'Ag+'};
 for(const [element,formula,state,charge,oxidation] of [['H','H2','gas',0,0],['Mg','Mg2+','aqueous',2,2],['Mg','Mg','solid',0,0],['Al','Al3+','aqueous',3,3],['Al','Al','solid',0,0],['N','N2','gas',0,0],['P','P','solid',0,0]] as const){
  if(!SPECIES_DB[formula])SPECIES_DB[formula]={formula,state,charge,oxidationStates:{[element]:oxidation},template:null,acidE0:null,baseE0:null};
 }

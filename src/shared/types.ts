@@ -56,7 +56,7 @@ export type BombEvent=
  | {kind:'clear';uranium:boolean;zones:Record<string,number>}
  | {kind:'draw';target:number;count:number;source:string}
  | {kind:'block'|'accept';target:number;count:number;source:string}
- | {kind:'valence';target:number;direction:'max'|'min';from?:string;to?:string;before?:number;after?:number;reason?:string};
+ | {kind:'atom';target:number;direction:'up'|'down';from?:string;to?:string;before?:number;after?:number;reason?:string};
 export interface RecordEvent extends Partial<ReactionDetail> {
  type:string;text:string;time:string;round:number;turn:number;player:number;actor:string;
  bomb?:BombEvent;privatePlayer?:number;env:Environment;playedMol?:number;playedCard?:string;
@@ -87,10 +87,10 @@ export interface GameState {
  burstTriggered:boolean;burstCount:number;lastBurstPlayer:number|null;
  winner:number|null;round:number;envSwitchAvailable:boolean;
  uraniumTurns:number[];
- uraniumEffects:{cardId:string;player:number;original:Pick<Card,'species'|'templateName'|'mol'>;remaining:number;skipFirst:boolean}[];
+ uraniumEffects:{cardId?:string;player:number;remaining:number;skipFirst:boolean}[];
  turn:number;logs:RecordEvent[];
  pendingDefense?:DrawQueue|null;
- pendingUranium:{player:number;utilityIndex:number}|null;
+ pendingUranium:{player:number;utilityIndex?:number}|null;
  settings:Omit<Config,keyof Environment>;
  oxideCarry?:Record<string,number>;
 }

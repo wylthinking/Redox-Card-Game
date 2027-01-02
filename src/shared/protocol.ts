@@ -68,8 +68,8 @@ function table(s:Record<string,unknown>){
 export function isGameState(s:unknown):s is GameState{
  return object(s)&&table(s)&&Array.isArray(s.hands)&&s.hands.every(cards)&&Array.isArray(s.deck)&&
   s.deck.length<=200&&s.deck.every(template)&&Array.isArray(s.discard)&&s.discard.every(template)&&
-  Array.isArray(s.uraniumEffects)&&s.uraniumEffects.every((e:unknown)=>object(e)&&text(e.cardId)&&
-   integer(e.remaining)&&integer(e.player)&&object(e.original)&&typeof e.skipFirst==='boolean')&&
+  Array.isArray(s.uraniumEffects)&&s.uraniumEffects.every((e:unknown)=>object(e)&&(e.cardId===undefined||text(e.cardId))&&
+   integer(e.remaining)&&integer(e.player)&&typeof e.skipFirst==='boolean')&&
   object(s.settings)&&s.settings.playerCount===s.hands.length&&integer(s.settings.initialHand)&&integer(s.settings.aiCount);
 }
 export function isRoomView(v:unknown):v is RoomView{

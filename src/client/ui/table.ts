@@ -1,6 +1,6 @@
 import {messageOf} from '../../shared/protocol.ts';
 import {bombPair,BOMB_COST} from '../../shared/bomb.ts';
-import {renderStudy} from './card-study.ts';
+import {renderStudy,utilityHelp} from './card-study.ts';
 import {confirmAction,setPanelVisible} from './dialogs.ts';
 import {initMotion,skip} from './motion.ts';
 import {beforePaint,resetTableFx} from './card-fx.ts';
@@ -141,7 +141,7 @@ function openSinglePlayerSetup(createRoom=false){
  document.body.dataset.view='setup';$('#landing-screen').classList.add('hidden');hide('setup-screen',false);
 }
 function resetToSetup(){if(resultState)return;if(online.identity)return leaveRoom();clearTimeout(aiTimer);openSinglePlayerSetup()}
-function cancelSetup(){if(setupOrigin==='game'&&state){hide('setup-screen');document.body.dataset.view='game';render();if(needsResult())scheduleWinner();else if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000);return}hide('setup-screen');showMainMenu()}
+function cancelSetup(){if(setupOrigin==='game'&&state){hide('setup-screen');document.body.dataset.view='game';render();resumeLocal();return}hide('setup-screen');showMainMenu()}
 async function abandonToStart(){if(!state)return showMainMenu();if(!await confirmAction('返回开始界面会放弃当前对局，确定继续吗？'))return;showMainMenu()}
 function showMainMenu(){
  clearTimeout(aiTimer);clearResult();closeModal();state=null;envReady=false;members=[];
@@ -151,9 +151,23 @@ function showMainMenu(){
 function actingSeat(){return state.pendingDefense?.player??state.currentPlayer}
 function beginTurn(){
  if(!state||state.winner!==null||online.identity)return;
- envReady=false;steps=0;clearTimeout(aiTimer);
- if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000);
- else openEnvironmentModal();
+ steps=0;envReady=false;
+ resumeLocal();
+}
+function resumeLocal(){
+ clearTimeout(aiTimer);
+ if(needsResult()){scheduleWinner();return}
+ if(state.players[actingSeat()].isAI){aiTimer=setTimeout(runAI,1000);return}
+ if(state.pendingDefense)return;
+ if(state.pendingUranium)showUraniumChoice();
+ else if(state.envSwitchAvailable)openEnvironmentModal();
+}
+function afterLocalAction(turn:number){
+ if(state.turn!==turn)steps=0;
+ hide('env-modal');closeModal();
+ envReady=!state.pendingDefense&&!state.envSwitchAvailable&&!state.pendingUranium;
+ render();
+ resumeLocal();
 }
 function openEnvironmentModal(){
  $('#turn-ph').value=state.env.ph;$('#turn-atmosphere').value=state.env.atmosphere;hide('env-modal',false);
@@ -163,13 +177,7 @@ function submit(intent:EngineIntent,remote:ClientIntent){
  const before=state.turn;
  try{
   dispatchLocal(intent);
-  hide('env-modal');closeModal();
-  envReady=!state.pendingDefense&&!state.envSwitchAvailable&&!state.pendingUranium;
-  render();
-  if(needsResult())scheduleWinner();
-  else if(state.pendingDefense){if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000)}
-  else if(state.pendingUranium)showUraniumChoice();
-  else if(before!==state.turn)beginTurn();
+  afterLocalAction(before);
  }catch(error){errorNotice(error)}
 }
 function confirmEnvironment(){
@@ -181,10 +189,7 @@ function runAI(){
  const turn=state.turn;
  try{dispatchLocal(nextAIIntent(state,steps++))}
  catch(error){notify(messageOf(error));dispatchLocal({type:'end-turn'})}
- render();
- if(needsResult())scheduleWinner();
- else if(state.turn!==turn)beginTurn();
- else if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000);
+ afterLocalAction(turn);
 }
 async function enterRoom(config?:Config){
  const creating=!!config,button=creating?$('#start-game'):$('#join-submit');
@@ -233,8 +238,8 @@ function renderOnlineGame(snapshot:PublicState,restore:boolean){
  if(restore)seenBursts=state.burstCount;
  render(restore);
  if(needsResult())scheduleWinner();
- else if(mine&&state.envSwitchAvailable)openEnvironmentModal();
  else if(mine&&state.pendingUranium)showUraniumChoice();
+ else if(mine&&state.envSwitchAvailable)openEnvironmentModal();
 }
 
 function render(restore=false){
@@ -254,7 +259,7 @@ function render(restore=false){
  fill.style.width=`${Math.min(100,capacity/15*100)}%`;
  fill.classList.toggle('warn',capacity>12&&capacity<=15);
  fill.classList.toggle('danger',capacity>15);
- $('#reaction-state').textContent=state.winner!==null?'实验完成':state.envSwitchAvailable?'等待环境选择':'出牌阶段';
+ $('#reaction-state').textContent=state.winner!==null?'实验完成':state.pendingUranium?'等待铀升变选择':state.envSwitchAvailable?'等待环境选择':'出牌阶段';
  $('#solution-cards').className='species-grid'+(state.solution.length?'':' empty-state');
  $('#solution-cards').innerHTML=state.solution.length?state.solution.map(zoneMarkup).join(''):'将物种投入反应池，观察电子转移';
  for(const [zone,selector] of [['gases','#gas-cards'],['solids','#solid-cards']] as const){$(`#${zone==='gases'?'gas-total':'solid-total'}`).textContent=state[zone].reduce((a,c)=>a+c.mol,0).toFixed(2)+' mol';
@@ -263,7 +268,7 @@ function render(restore=false){
  renderHand();
  renderCombo();
  panels.refresh();
- $('#env-reopen').hidden=!(state.envSwitchAvailable&&state.currentPlayer===humanPlayer()&&state.winner===null);
+ $('#env-reopen').hidden=!(!state.pendingUranium&&state.envSwitchAvailable&&state.currentPlayer===humanPlayer()&&state.winner===null);
  $('#end-turn').disabled=state.winner!==null||state.currentPlayer!==humanPlayer()||!envReady;
  layoutPool();painted();
  if(state.burstCount>seenBursts&&state.winner===null){
@@ -337,7 +342,7 @@ $('#play-tab').onclick=()=>cardTab(false);
 $('#study-tab').onclick=()=>cardTab(true);
 $('#hand').onclick=e=>{
  const button=(e.target as HTMLElement).closest<HTMLButtonElement>('button.card');
- if(!button||button.disabled||!state)return;
+ if(!button||button.disabled||!state||state.pendingUranium)return;
  if(state.envSwitchAvailable){openEnvironmentModal();return}
  openCardModal(+button.dataset.index);
 };
@@ -345,7 +350,7 @@ function openCardModal(i:number,keepTab=false){
  const player=humanPlayer();
  if(resultState||!envReady||state.currentPlayer!==player||state.winner!==null||state.pendingDefense)return;
  const c=handOf(player)[i];if(!c)return;
- if($('#modal').hidden)resetCardContent();
+ if($('#modal').hidden||$('#modal .uranium-choice'))resetCardContent();
  selectedId=c.id;
  for(const el of document.querySelectorAll<HTMLElement>('#hand .card')){
   el.setAttribute('aria-pressed',String(el.dataset.ids.split(' ').includes(c.id)));
@@ -427,13 +432,13 @@ function playHuman(){
 function showUraniumChoice(){
  resetCardContent();
  $('#modal-name').textContent='铀 · 选择升阶目标';
- $('#modal-meta').textContent='效果持续 5 回合';$('#risk-warning').textContent='';
+ $('#modal-meta').textContent=playerName(state.currentPlayer)+' · 请选择一张永久升变，保留原牌余量。';$('#risk-warning').textContent='';
  $('#card-tabs').hidden=$('#split-controls').hidden=$('#play-card').hidden=$('#modal-close').hidden=true;
  const box=document.createElement('div');
  box.className='uranium-choice';
  for(const a of availableActions(state,humanPlayer())){
   const button=document.createElement('button');
-  button.textContent=a.label;button.onclick=()=>executeAction(a);
+  button.textContent='#'+(a.index+1)+' · '+a.label+' · '+handOf(humanPlayer())[a.index].mol.toFixed(2)+' mol';button.onclick=()=>executeAction(a);
   box.append(button);
  }
  $('#play-pane').append(box);openPlay();
@@ -457,7 +462,8 @@ function renderCombo(){
  if(!q)return;
  $('#reaction-state').textContent='等待 '+playerName(q.player)+' 决定是否抵挡';
  $('#defense-player').textContent=playerName(q.player)+' · 是否使用王炸？';
- $('#defense-text').textContent=playerName(state.currentPlayer)+' 使用'+q.kind+'，你将摸 '+q.count+' 张。抵挡消耗两张组合牌，不清场、不扣额度。';
+ const source=state.seat===undefined?'玩家 '+(state.currentPlayer+1):playerName(state.currentPlayer);
+ $('#defense-text').textContent=source+' 使用'+q.kind+'，你将摸 '+q.count+' 张。'+utilityHelp['王炸抵挡'];
  $('#accept-btn').textContent='接受摸 '+q.count+' 张';
 }
 function executeAction(a:TableAction){
@@ -507,7 +513,7 @@ function showWinner(){
 }
 $('#winner-close').onclick=()=>hide('winner-screen');
 $('#env-actions').onclick=()=>{hide('env-modal');panels.openActions()};
-$('#env-reopen').onclick=openEnvironmentModal;
+$('#env-reopen').onclick=()=>{if(!state.pendingUranium)openEnvironmentModal()};
 function onDisconnect(){
  if(!resultState)showMainMenu();
  notify('房间已关闭');
