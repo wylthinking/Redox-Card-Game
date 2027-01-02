@@ -44,7 +44,7 @@ export function cardMarkup(g:HandGroup){
  const {entries,remaining,mol}=g,{card:c,index}=entries[0],n=entries.length;
  const utility=c.templateType==='UTILITY',symbol=pretty(c.species.formula);
  return `<button type="button" class="card ${utility?'utility-card':tone(c)} ${n>1?'stack':''} ${remaining?'radioactive':''}"
- data-index="${index}" data-ids="${escapeHtml(entries.map(e=>e.card.id).join(' '))}" data-count="${n}" data-mol="${mol}">
+ style="--stack-growth:${n>1?Math.min(18,Math.round(6*Math.log2(1+mol))):0}px" data-index="${index}" data-ids="${escapeHtml(entries.map(e=>e.card.id).join(' '))}" data-count="${n}" data-mol="${mol}">
  <span class="card-top">${remaining?'铀 · '+Number(remaining):utility?'✦':c.species.charge>0?'⊕':c.species.charge<0?'⊖':'◇'}${n>1?'<b>×'+n+'</b>':''}</span>
  <span class="card-symbol" style="--chars:${Math.max(4,symbol.length)}">${escapeHtml(symbol)}</span>
  <span class="card-name">${utility?'功能牌':phases[c.species.state]}</span>

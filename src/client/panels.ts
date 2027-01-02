@@ -1,4 +1,5 @@
 import {ENVIRONMENT_FORMS} from '../shared/chem-data.ts';
+import {setPanelVisible} from './ui/dialogs.ts';
 import {motionLevel} from './preferences.ts';
 import {exportCSV} from './records.ts';
 import {HALF_REACTIONS,directedHalf,SPONTANEOUS_THRESHOLD} from '../shared/half-reactions.ts';
@@ -54,7 +55,7 @@ export function draggable(panel:HTMLElement){
  };
  const fold=bar.querySelector<HTMLButtonElement>('[data-fold]');
  fold.onclick=()=>{fold.textContent=panel.classList.toggle('folded')?'+':'−';fit()};
- bar.querySelector<HTMLButtonElement>('[data-dismiss]').onclick=()=>{panel.hidden=true};
+ bar.querySelector<HTMLButtonElement>('[data-dismiss]').onclick=()=>{setPanelVisible(panel,false)};
  window.addEventListener('resize',fit);window.addEventListener('scroll',fit,{passive:true});
  const observer=new ResizeObserver(fit);
  observer.observe(panel);observer.observe(el('hand'));observer.observe(el('seats'));
@@ -65,7 +66,7 @@ export function draggable(panel:HTMLElement){
    const desired=Math.min(465,innerHeight-120);
    if(hand.top<desired)window.scrollBy(0,hand.top-desired);
   }
-  panel.hidden=false;panel.classList.remove('folded');fold.textContent='−';
+  setPanelVisible(panel,true);panel.classList.remove('folded');fold.textContent='−';
   try{const pos:unknown=JSON.parse(localStorage.getItem(key));if(Array.isArray(pos)&&pos.length===2&&pos.every(Number.isFinite))place(pos[0],pos[1])}catch{}
   document.querySelectorAll('.lab-window').forEach(p=>p.classList.toggle('front',p===panel));fit();
  };
@@ -150,7 +151,7 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
   const s=get();if(s&&s.winner!==null)exportCSV(s.logs,name);
  };
  return {refresh,openActions(){showLearn();tab(false)},reset(){
-  learn.hidden=records.hidden=true;
+  setPanelVisible(learn,false);setPanelVisible(records,false);
   element.value=oxidant.value=reductant.value='';
   actions.hidden=false;info.hidden=true;
   el('actions-tab').setAttribute('aria-pressed','true');el('info-tab').setAttribute('aria-pressed','false');

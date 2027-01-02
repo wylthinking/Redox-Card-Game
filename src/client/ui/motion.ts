@@ -3,6 +3,7 @@ import {motionLevel} from '../preferences.ts';
 export const lite=()=>motionLevel()==='lite';
 export const compact=matchMedia('(max-width:767px), (max-height:520px)');
 export const enabled=()=>!document.hidden&&motionLevel()!=='off'&&document.body.dataset.view==='game';
+export const physicsEnabled=()=>enabled()&&!lite();
 const running=new Map<Animation,()=>void>();
 const change=()=>document.dispatchEvent(new Event('labmotion'));
 export function skip(){
@@ -14,7 +15,10 @@ export function guard(fn:()=>void){
  try{fn()}catch{skip()}
 }
 export function animate(node:HTMLElement,frames:Keyframe[],duration:number,delay=0,easing='ease-out',temporary=false){
- if(!enabled()||running.size>=(lite()?22:compact.matches?44:78)){
+ // The per-action reaction timeline has its own cap. Never truncate a step
+ // because a large opening deal or the previous overlay is still finishing.
+ const essential=node.closest('.reaction-step,.deal,.draw-pile');
+ if(!enabled()||(!essential&&running.size>=(compact.matches?44:78))){
   if(temporary)node.remove();return;
  }
  // Delayed products must not appear before the corresponding reaction.

@@ -89,6 +89,7 @@ export function numberWheel(field:HTMLInputElement,fallback:()=>number){
   else{field.focus({preventScroll:true});field.select()}
  };
  box.onlostpointercapture=box.onpointercancel=e=>{if(active===e.pointerId)sync()};
+ document.addEventListener('motionlevel',()=>{if(frame&&motionLevel()!=='full')sync()});
  document.addEventListener('visibilitychange',()=>{if(document.hidden)sync()});
  sync();return sync;
 }

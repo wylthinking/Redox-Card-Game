@@ -344,7 +344,12 @@ export function playCard(state:GameState,player:number,cardId:string,mol:unknown
  if(chain.burst)return {...chain,penalty:[]};
  state.actionPoints=round2(state.actionPoints+chain.reward);
  const penalty=passDraw(state,player,chain.totalConsumed);
- checkWinner(state,player);
+ // Finish the entire play, including rewards and any draw that came back
+ // to the actor, before deciding whether to win or pass the turn.
+ if(!checkWinner(state,player)&&state.actionPoints===0){
+  endTurn(state);
+  return {...chain,penalty,endTurn:true};
+ }
  return {...chain,penalty};
 }
 
@@ -513,7 +518,7 @@ export function chooseUraniumTarget(state:GameState,player:number,handIndex:numb
  return finishUtility(state,player,utilityIndex,{ok:true});
 }
 export function advanceTurn(state:GameState){if(state.winner!==null||state.pendingDefense||state.pendingUranium)return;state.turn++;state.currentPlayer=(state.currentPlayer+state.direction+state.hands.length)%state.hands.length;if(state.currentPlayer===0)state.round++;state.actionPoints=BASE_ACTION_POINTS;state.burstTriggered=false;state.envSwitchAvailable=true;normalizeSpeciesForEnvironment(state);for(const effect of [...state.uraniumEffects]){if(effect.skipFirst){effect.skipFirst=false;continue}effect.remaining--;if(effect.remaining<=0){const card=state.hands[effect.player].find(c=>c.id===effect.cardId);if(card){card.species=effect.original.species;card.templateName=effect.original.templateName;card.templateType=TEMPLATE_COUNTS.element[card.templateName]?'ELEMENT':'COMPOUND';card.mol=Math.min(card.mol,effect.original.mol)}state.uraniumEffects.splice(state.uraniumEffects.indexOf(effect),1);state.uraniumTurns[effect.player]=0;log(state,'utility','铀牌跃迁效果到期，物种恢复。')}}for(const effect of state.uraniumEffects)state.uraniumTurns[effect.player]=effect.remaining;if(state.env.atmosphere==='air'){const result=resolveChain(state,{passive:true});if(result.events.length)log(state,'passive','空气氛围触发被动氧化，未计入行动奖励。')}}
-export function endTurn(state:GameState){if(state.pendingDefense||state.pendingUranium)throw Error('请先完成待选操作');log(state,'end','结束回合');advanceTurn(state);return state.currentPlayer}
+export function endTurn(state:GameState){if(state.pendingDefense||state.pendingUranium)throw Error('请先完成待选操作');log(state,'end',state.actionPoints===0?'行动额度已用完，自动结束回合。':'结束回合');advanceTurn(state);return state.currentPlayer}
 export function checkWin(state:GameState,player:number){return checkWinner(state,player)}
 
 export function serializeGameState(state:GameState){return JSON.stringify(state)}

@@ -557,12 +557,12 @@ html[data-theme=dark]{
 #landing-screen{--inset:clamp(16px,3vw,40px);--edge:clamp(16px,4vh,40px);color:var(--ink)}
 #landing-screen button{cursor:pointer;touch-action:manipulation}
 #landing-screen button:hover{filter:brightness(.96);box-shadow:0 4px 18px #238e7430}
-#landing-screen svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+:is(#landing-screen,#table-preferences) svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .home-tools,.home-brand,#landing-screen .account-bar,.home-foot,.mode-picker{
  position:absolute;display:flex;align-items:center
 }
 .home-tools,.home-brand,#landing-screen .account-bar{top:var(--edge)}
-.home-tools,#landing-screen .account-bar,.ph-switch,.air-label{
+.home-tools,#table-preferences,#landing-screen .account-bar,.ph-switch,.air-label{
  background:var(--glass);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);
  padding:4px;gap:2px;backdrop-filter:blur(16px)
 }
@@ -570,13 +570,13 @@ html[data-theme=dark]{
 #landing-screen .account-bar{right:var(--inset);margin:0}
 #landing-screen .account-bar>div{gap:2px}
 #landing-screen #guest-actions span{display:none}
-.home-tools button,.ph-switch button,#landing-screen .account-bar button{
+.home-tools button,#table-preferences button,.ph-switch button,#landing-screen .account-bar button{
  display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;height:36px;border:0;border-radius:11px;
  font:600 13px system-ui;color:var(--sub);background:transparent
 }
-#landing-screen #register-btn,.home-tools button:hover,.ph-switch button[aria-pressed=true],#theme-btn[aria-pressed=true]{color:var(--teal);background:var(--soft)}
-#theme-btn[aria-pressed=false] .sun,#theme-btn[aria-pressed=true] .moon,
-#sound-btn[aria-pressed=true] .audible,#sound-btn[aria-pressed=false] .silent{display:none}
+#landing-screen #register-btn,.home-tools button:hover,#table-preferences button:hover,.ph-switch button[aria-pressed=true],:is(#theme-btn,#table-theme-btn)[aria-pressed=true]{color:var(--teal);background:var(--soft)}
+:is(#theme-btn,#table-theme-btn)[aria-pressed=false] .sun,:is(#theme-btn,#table-theme-btn)[aria-pressed=true] .moon,
+:is(#sound-btn,#table-sound-btn)[aria-pressed=true] .audible,:is(#sound-btn,#table-sound-btn)[aria-pressed=false] .silent{display:none}
 #landing-screen #profile-btn{max-width:min(20vw,194px);overflow:hidden}
 #profile-btn strong{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .home-brand,.mode-picker{left:50%;translate:-50% 0}
@@ -676,7 +676,7 @@ body:has(>.sweep.bomb) #env-modal .modal-card{visibility:hidden}
  border:5px solid #fff9cb;box-shadow:0 0 5px 2px #ffae11,0 0 34px 5px #ffd65e,inset 0 0 32px 12px #ffbd23;
  background:radial-gradient(closest-side,transparent 58%,#ffb21019 78%,#ffc43295 95%,#fff5b4 100%)
 }
-.bomb:not(.simple) .wave-front::before{
+.bomb .wave-front::before{
  content:'';position:absolute;inset:4%;border:2px solid #ffdc65a8;border-radius:50%;
  box-shadow:0 0 26px #ffe58c80
 }
@@ -691,10 +691,88 @@ body:has(>.sweep.bomb) #env-modal .modal-card{visibility:hidden}
 }
 .acid .wave-front{top:100%}
 .base .wave-front{bottom:100%;scale:1 -1}
-.sweep:not(.bomb,.simple) .wave-front::after{
+.sweep:not(.bomb) .wave-front::after{
  content:'';position:absolute;inset:0;
  background:radial-gradient(ellipse at top,#f3fff2a1,transparent 65%) 0 0/157px 72% repeat-x,
   radial-gradient(ellipse at top,#b1ffd38a,transparent 70%) 47px 0/239px 100% repeat-x;
  mask-image:linear-gradient(black,transparent 95%)
 }
-.sweep.simple .wave-front::after{display:none}
+
+
+/* Keep display and the native top layer until opacity finishes. A quick
+   reversal reuses the running transition. Closed surfaces release input now. */
+:root{--fade:150ms;--reaction-flash:#bd2547;--reaction-core:#ffced8}
+:root[data-theme=dark]{--reaction-flash:#ff8194;--reaction-core:#fff1df}
+#confirm-dialog form{grid-template-columns:1fr 1fr}
+#confirm-message{overflow-wrap:anywhere;line-height:1.55}
+:is(dialog:not([open]),.modal.hidden,.winner-screen.hidden,#winner-screen.hidden,.lab-window[hidden]),
+dialog:not([open])::backdrop{
+ opacity:0;pointer-events:none
+}
+html:not([data-motion=off]) :is(dialog,.modal,.winner-screen,#winner-screen,.lab-window),
+html:not([data-motion=off]) dialog::backdrop{
+ transition:opacity var(--fade) ease-out,display var(--fade) allow-discrete,overlay var(--fade) allow-discrete
+}
+@starting-style{
+ html:not([data-motion=off]) :is(dialog[open],.modal:not(.hidden),.winner-screen:not(.hidden),#winner-screen:not(.hidden),.lab-window:not([hidden])),
+ html:not([data-motion=off]) dialog[open]::backdrop{opacity:0}
+}
+html[data-motion=lite] :is(.meter i,.card,.menu-btn){transition:none!important}
+html[data-motion=lite] .radioactive::after{animation:none}
+html[data-motion=lite] :is(.hand .card,.menu-btn):hover{transform:none}
+html[data-motion=off] dialog::backdrop{transition:none!important}
+.fx-node.glow.reaction-step{
+ background:radial-gradient(circle,var(--reaction-core) 4%,var(--reaction-flash) 34%,transparent 71%);
+ box-shadow:none
+}
+.fx-node.reaction-step.transfer{
+ margin:0;translate:-50% -150%;white-space:nowrap;height:25px;
+ background:var(--reaction-flash);color:white
+}
+html[data-theme=dark] .fx-node.reaction-step.transfer{color:#28101a}
+
+/* On narrow screens retain physical phase order around the impact point. */
+@media(max-width:950px){
+ .arena{display:flex;flex-direction:column;gap:8px}
+ .arena .side-zones{display:contents}
+ .side-zones .zone:first-child{order:-1}
+ .arena .zone{display:flex;align-items:center;gap:10px;padding:7px 10px;min-height:64px}
+ .arena .zone-title{flex:0 0 80px;flex-wrap:wrap;gap:5px}
+ .arena .zone-title small{display:none}
+ .arena .zone-title .zone-icon{width:24px;height:24px}
+ .arena .zone-total{margin:0}
+ .arena .zone-cards{margin:0;min-width:0;flex:1;align-items:center;flex-wrap:nowrap;overflow-x:auto}
+ .arena .solution-panel{min-height:224px}
+ .arena .species-grid{flex-basis:135px;min-height:126px}
+}
+
+/* Local preferences are available to every seat, including spectators. */
+#table-preferences{display:flex;align-items:center;flex:none;border-radius:13px;padding:2px}
+#table-preferences button{height:32px;min-width:32px;padding:0 6px;cursor:pointer;touch-action:manipulation}
+#table-preferences svg{width:17px;height:17px}
+@media(max-width:1180px){
+ .topbar>.brand{display:none}
+}
+@media(max-width:900px){
+ .topbar{justify-content:flex-start;column-gap:6px}
+ .topbar .tool-launch{margin-left:auto}
+}
+@media(max-width:480px){
+ .topbar{row-gap:6px;padding-block:7px}
+ #table-preferences button{font-size:12px;gap:3px;padding:0 4px}
+ .topbar .tool-launch .chip{padding:6px}
+}
+
+/* Flow in source order; larger cards set the row height without reordering. */
+html[data-motion=lite] :is(.hand,.zone-cards,.species-grid:not(.empty-state)){
+ display:flex;flex-flow:row wrap;justify-content:flex-start;
+ align-items:flex-start;align-content:flex-start
+}
+html[data-motion=lite] .zone-cards .species-pill{
+ --w:clamp(var(--ion-min),var(--size),var(--ion-max))
+}
+html[data-motion=lite] .hand .stack{
+ flex-basis:calc(var(--hand-w) + var(--stack-growth));
+ width:calc(var(--hand-w) + var(--stack-growth));
+ height:calc((var(--hand-w) + var(--stack-growth))*1.32)
+}

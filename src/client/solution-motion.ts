@@ -1,7 +1,6 @@
-import {compact,lite,enabled,skip} from './ui/motion.ts';
+import {physicsEnabled,skip} from './ui/motion.ts';
 type Body={key:string;node:HTMLElement;x:number;y:number;vx:number;vy:number;w:number;h:number};
 const box=document.getElementById('solution-cards');
-let density=1;
 let bodies:Body[]=[],width=0,height=0,frame=0,last=0,resizeTimer=0;
 function contain(b:Body){
  if(b.x<b.w/2){b.x=b.w/2;b.vx=Math.abs(b.vx)}
@@ -25,8 +24,7 @@ function integrate(dt:number){
  }
 }
 function paint(){
- const pixel=(n:number)=>Math.round(n*density)/density;
- for(const b of bodies)b.node.style.transform='translate3d('+pixel(b.x-b.w/2)+'px,'+pixel(b.y-b.h/2)+'px,0)';
+ for(const b of bodies)b.node.style.transform='translate3d('+(b.x-b.w/2)+'px,'+(b.y-b.h/2)+'px,0)';
 }
 function staticPool(){
  resetPool();skip();box.dataset.motion='static';
@@ -36,24 +34,24 @@ function tick(now:number){
  try{advance(now)}catch{staticPool()}
 }
 function advance(now:number){
- if(!enabled()||!box.isConnected)return;
- if(!last||now-last>=(lite()?50:compact.matches?30:0)){
-  const elapsed=last?Math.min(48,now-last):0;last=now;
-  const steps=Math.max(1,Math.min(3,Math.ceil(elapsed/16.67)));
-  for(let i=0;i<steps;i++)integrate(elapsed/steps/1000);
-  paint();
- }
+ if(!physicsEnabled()||!box.isConnected){resetPool();return}
+ const elapsed=last?Math.max(0,Math.min(48,now-last)):0;last=now;
+ const steps=Math.max(1,Math.ceil(elapsed/16.67));
+ for(let i=0;i<steps;i++)integrate(elapsed/steps/1000);
+ paint();
  frame=requestAnimationFrame(tick);
 }
 export function resetPool(){
- cancelAnimationFrame(frame);clearTimeout(resizeTimer);bodies=[];last=0;
+ cancelAnimationFrame(frame);clearTimeout(resizeTimer);
+ for(const b of bodies)b.node.style.removeProperty('transform');
+ bodies=[];frame=last=resizeTimer=0;box.dataset.motion='paused';
 }
 export function layoutPool(){
  try{measurePool()}catch{staticPool()}
 }
 function measurePool(){
- cancelAnimationFrame(frame);last=0;
- density=window.devicePixelRatio||1;
+ if(!physicsEnabled()){resetPool();return}
+ cancelAnimationFrame(frame);frame=last=0;
  const old=new Map(bodies.map(b=>[b.key,b]));
  const w=box.clientWidth,h=box.clientHeight;
  const nodes=Array.from(box.querySelectorAll<HTMLElement>('.species-pill'));
@@ -61,7 +59,7 @@ function measurePool(){
  const area=sizes.reduce((a,b)=>a+b.w*b.h,0);
  const maxW=Math.max(1,...sizes.map(b=>b.w)),maxH=Math.max(1,...sizes.map(b=>b.h));
  const cols=Math.floor(w/maxW),rows=Math.floor(h/maxH);
- const reason=!enabled()?'paused':!nodes.length?'empty':area>w*h*.6?'dense':cols*rows<nodes.length?'space':'moving';
+ const reason=!nodes.length?'empty':area>w*h*.6?'dense':cols*rows<nodes.length?'space':'moving';
  box.dataset.motion=reason;
  if(reason!=='moving'){
   nodes.forEach(n=>n.style.removeProperty('transform'));
@@ -79,7 +77,10 @@ function measurePool(){
  });
  width=w;height=h;box.scrollTop=0;integrate(0);paint();frame=requestAnimationFrame(tick);
 }
-const resize=()=>{clearTimeout(resizeTimer);resizeTimer=window.setTimeout(layoutPool,150)};
+const resize=()=>{
+ if(!physicsEnabled()){resetPool();return}
+ clearTimeout(resizeTimer);resizeTimer=window.setTimeout(layoutPool,150);
+};
 new ResizeObserver(resize).observe(box);
 window.addEventListener('resize',resize);
 document.addEventListener('labmotion',layoutPool);

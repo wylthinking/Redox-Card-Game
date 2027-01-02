@@ -751,3 +751,30 @@ import {SPONTANEOUS_REACTIONS,SPONTANEOUS_THRESHOLD} from './half-reactions.ts';
  assert.equal(solutionMol(risk),15);
  console.log('Spontaneous passed: 7 acid / 5 base, H2, no O2, priority, CSV, burst, winner, AI');
 }
+
+{
+ const duel=gameAt('acid');
+ duel.hands[0]=[makeCard('Na+'),makeCard('Cl-')];
+ setEnvironment(duel,'acid','inert');
+ playCard(duel,0,duel.hands[0][0].id,.99);
+ assert.equal(duel.actionPoints,.01);assert.equal(duel.turn,1);
+ const out=playCard(duel,0,duel.hands[0][0].id,.01);
+ assert(out.endTurn);assert.equal(duel.turn,2);assert.equal(duel.currentPlayer,1);
+ assert.equal(duel.actionPoints,1);assert(duel.envSwitchAvailable);
+ assert.equal(duel.logs.filter(r=>r.type==='end').length,1);
+ setEnvironment(duel,'acid','inert');
+ const held=structuredClone(duel.hands),stock=duel.deck.length;
+ assert(availableActions(duel,1).some(a=>a.type==='end'&&!a.reason));
+ endTurn(duel);
+ assert.equal(duel.turn,3);assert.equal(duel.currentPlayer,0);
+ assert.deepEqual(duel.hands,held);assert.equal(duel.deck.length,stock);
+ const active=gameAt('acid');
+ active.hands[0]=[makeCard('MnO4-'),makeCard('Fe2+')];active.solution=[makeCard('Fe2+',5)];
+ setEnvironment(active,'acid','inert');playCard(active,0,active.hands[0][0].id);
+ assert.equal(active.actionPoints,5);assert.equal(active.currentPlayer,0);assert.equal(active.turn,1);
+ const reverse=createGame(4,5,{atmosphere:'inert'});reverse.direction=-1;
+ reverse.hands[0]=[makeCard('Na'),makeCard('Fe2+')];
+ setEnvironment(reverse,'acid','inert');playCard(reverse,0,reverse.hands[0][0].id);
+ assert.equal(reverse.currentPlayer,3);assert.equal(reverse.turn,2);
+ console.log('Zero AP auto-end, empty pass, reward continuation and reverse passed');
+}

@@ -1,3 +1,4 @@
+import {confirmAction} from './ui/dialogs.ts';
 import {messageOf,isProfile,isAccount,object} from '../shared/protocol.ts';
 import type {Account,Profile,RoomProfile} from '../shared/types.ts';
 
@@ -97,7 +98,7 @@ async function showProfile(p:RoomProfile){
   info.replaceChildren(face(current),node('h2',displayName({...p,...current})),node('p',current.signature||'暂无签名'));
  }catch(e){info.textContent='';error(viewer,messageOf(e))}
 }
-document.querySelectorAll<HTMLDialogElement>('.account-dialog').forEach(dialog=>{
+document.querySelectorAll<HTMLDialogElement>('.account-dialog:not(#confirm-dialog)').forEach(dialog=>{
  dialog.querySelector<HTMLButtonElement>('.modal-close').onclick=()=>dialog.close();
 });
 let authVersion=0;
@@ -122,7 +123,7 @@ async function openAuth(create:boolean){
 }
 el('login-btn').onclick=()=>openAuth(false);
 el('register-btn').onclick=()=>openAuth(true);
-auth.onclose=()=>{input('password').value=''};
+auth.onclose=()=>{if(!auth.open)input('password').value=''};
 el('auth-form').onsubmit=async event=>{
  event.preventDefault();if(el<HTMLButtonElement>('auth-submit').disabled)return;error(auth);
  const credentials={username:input('username').value.trim(),password:input('password').value};
@@ -242,7 +243,7 @@ function openPassword(user:Account|null){
  passwordDialog.showModal();
  (target?input('new-password'):current).focus();
 }
-passwordDialog.onclose=()=>{passwordForm.reset();target=null};
+passwordDialog.onclose=()=>{if(!passwordDialog.open){passwordForm.reset();target=null}};
 el('change-password').onclick=()=>openPassword(null);
 passwordForm.onsubmit=async e=>{
  e.preventDefault();
@@ -259,7 +260,7 @@ passwordForm.onsubmit=async e=>{
  finally{sendPassword.disabled=false}
 };
 el('logout-all').onclick=async()=>{
- if(!confirm('退出所有设备上的账号？当前房间席位将保留。'))return;
+ if(!await confirmAction('退出所有设备上的账号？当前房间席位将保留。'))return;
  try{await api('auth/logout-all','POST');setAccount(null,'');profile.close();notify('所有设备已退出账号')}
  catch(e){error(profile,messageOf(e))}
 };
@@ -306,7 +307,7 @@ async function listUsers(){
   const reset=document.createElement('button');
   reset.textContent='重置资料';reset.className='chip';
   async function change(patch:object,message:string){
-   if(!confirm('确认'+message+' @'+u.username+'？')){select.value=u.role;return}
+   if(!await confirmAction('确认'+message+' @'+u.username+'？')){select.value=u.role;return}
    error(admin);reset.disabled=select.disabled=true;
    try{
     const user=await userApi('admin/users/'+u.id,'PATCH',patch);

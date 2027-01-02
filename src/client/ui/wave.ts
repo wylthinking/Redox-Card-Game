@@ -1,6 +1,5 @@
 import type {Layout} from './card-fx.ts';
 import type {Phase} from '../../shared/types.ts';
-import {motionLevel} from '../preferences.ts';
 
 export type WaveKind='bomb'|Phase;
 export type WaveTarget={rect:DOMRect;hit:()=>void};
@@ -25,16 +24,16 @@ function projectile(name:string,symbol:string){
 
 // The visual front and all hit tests share one clock. No per-card timers.
 export function playWave(kind:WaveKind,area:DOMRect,targets:WaveTarget[],done:()=>void){
- const bomb=kind==='bomb',simple=motionLevel()==='lite';
+ const bomb=kind==='bomb';
  const layer=document.createElement('div');
- layer.className='sweep '+kind+(simple?' simple':'');
+ layer.className='sweep '+kind;
  layer.inert=true;layer.setAttribute('aria-hidden','true');
  layer.style.cssText='left:'+area.left+'px;top:'+area.top+'px;width:'+area.width+'px;height:'+area.height+'px';
  const front=document.createElement('div');
  front.className='wave-front';
  const radius=bomb?Math.hypot(area.width,area.height)/2:area.height;
- const flight=bomb?(simple?290:420):0;
- const duration=simple?400:bomb?560:720;
+ const flight=bomb?420:0;
+ const duration=bomb?560:720;
  const size=Math.max(54,Math.min(106,area.width*.16,area.height*.2));
  const cards=bomb?[projectile('加钠','Na'),projectile('通氟','F₂')]:[];
  if(bomb){
@@ -63,7 +62,7 @@ export function playWave(kind:WaveKind,area:DOMRect,targets:WaveTarget[],done:()
    const y=-Math.sin(Math.PI*t)*Math.min(area.height*.11,86);
    for(const [i,card] of cards.entries()){
     const sign=i===0?-1:1;
-    card.style.transform='translate3d('+sign*x+'px,'+y+'px,0) rotate('+sign*(1-t)*(simple?12:46)+'deg)';
+    card.style.transform='translate3d('+sign*x+'px,'+y+'px,0) rotate('+sign*(1-t)*46+'deg)';
    }
    return;
   }

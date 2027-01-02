@@ -35,7 +35,7 @@
 |---|---|
 | 页面、设置、出牌、AI 节奏、终局 | `index.html`、`style.css` → `src/client/main.ts` → `src/client/ui/table.ts` 的 `initializeTable`、`submit`、`runAI`、`renderOnlineGame`、`scheduleWinner` |
 | 手牌、滚轮、浮窗 | `src/client/hand-view.ts` 的 `pretty/handGroups`，`number-wheel.ts`，`panels.ts` 的可行操作/信息和记录，`ui/card-study.ts` 的单张出牌/学习，`records.ts` 下载 CSV |
-| 开始页、全局偏好 | `src/client/{preferences,start-scene,scene-physics}.ts`。明暗、静音占位与完整 / 精简 / 关闭存于 `redox.appearance.v1`。系统偏好只设置首次默认值，手动优先。单机返回设置可切档后取消，联机在开始页选档 |
+| 开始页、全局偏好 | `src/client/{preferences,start-scene,scene-physics}.ts`。明暗、静音占位与完整 / 精简 / 关闭存于 `redox.appearance.v1`。系统偏好只设置首次默认值，手动优先。首页、单机和联机牌桌左上角共享本机偏好。精简档手牌和三区从左上角逐行排列，保留合并后的大小变化 |
 | 飞牌、冲击波、溶液漂浮 | `src/client/ui/{motion,card-fx,reaction-fx}.ts`、`src/client/solution-motion.ts`。只读局面，后台、动画档位、密集静态布局均不影响结算 |
 | 物种与配平 | `src/shared/chem-data.ts` 定义物种、通项、特殊转换。看 `formula.ts` 的 `balanceHalf/validateCombined` 和 `half-reactions.ts` 的 `HALF_TRANSITIONS/directedHalf/combineHalfReactions` |
 | 规则与统计 | `src/shared/engine.ts` 管发牌、三区、连锁、功能牌、回合、AI 与 `availableActions`。`bomb.ts` 管成对校验、抵挡资格和铀变价，`records.ts` 管半反应文本及 `recordsCSV` |
@@ -46,11 +46,12 @@
 
 ## 核心规则不可破坏清单
 
+- **动画边界**　不得用掉帧实现精简。完整档每次 rAF 都绘制，长帧限制物理时间增量。精简停掉首页碰撞和牌桌漂浮，仅保留弹窗淡入淡出、发牌和加牌、逐步反应。关闭档静态。弹窗由 `ui/dialogs.ts` 和 CSS 管理交互与淡出，保留原生 dialog 焦点行为。反应动画不改变引擎结算，不等待播放结束才推进回合。只读当前席位可见的记录，不推测私有步骤。时间集中在 `ui/reaction-fx.ts` 的 `REACTION_TIMING`，前 8 步各 240 ms，间隔 10 ms，多余步骤合并为一次 180 ms 闪光。
 - **动画反应必须复用共享半反应配对与守恒校验，不得自建第二套反应表**。开始页按碰撞双方索引 `REDOX_REACTIONS`（生成时调用 `validateCombined`），用 `stableForm` 处理形态，不跑牌局连锁。固定空气，每 0.5 秒从白名单随机抽一张牌（允许重复），随机选择左侧或右侧及投放高度。每 5 秒共投 10 张，保留之前的物质与产物。屏幕内卡牌碰撞矩形的并集占比达到 80% 时暂停投放，降至 80% 以下后按原节奏继续，不补发。开始页与牌桌在 `src/client/ui/wave.ts` 共用王炸对撞和波前判定。极酸向上、极碱向下，绿波不清场，局内仅覆盖反应区。开始页 `ScenePhysics.setPhase` 保留粒子并更新形态与配对环境。同种同相相撞才合并，不同物种按碰撞双方可用 mol 动态配平，保留余量，牌面与碰撞矩形随 mol 同步变化。背景王炸清场后停 4 秒，不写牌局、CSV 或 SSE。
 
 - **开局**　设置初始空白，输入中不强制截断。留空提交按 4 人、其余 AI、5 张、极酸、空气。AI 数 0 到总人数减一。起手 4 至 `min(25,floor(200/人数))`，8 人各 25 张余 0，12 人各 16 张余 8。前后端校验，不得少发。局内取消设置回原局，确认新局才重置。
 - **库存与显示**　200 张通项牌含元素 60、化合物 100、功能 40。牌顶 `pop`，抽时按模板白名单随机坍缩，空库先洗回弃牌。可反哺产物按每步生成量 `ceil` 入底，封顶 200。显示实际 `deck.length/deckCount`。手牌按式、物态、电荷视觉叠放，保留每张 ID、mol 和真实张数，功能牌与铀效果牌单列，不露模板名。场上同区同式同态才合并 mol。
-- **回合**　每回合基础 1.00 mol，免费确认一次 pH 0/14 与空气/稀有气体，可维持。真人弹窗，AI 选环境。可按 0.01 mol 拆分，不超过单张余量或额度，`round2(x)=Math.round(x*100)/100`。方向 ±1 环形推进。单机与服务端各自按 `nextAIIntent` 约 1 秒一步，保留 20 步保护、关键计量候选剪枝，别在界面一次跑完整个 `aiTakeTurn`。
+- **回合**　每回合基础 1.00 mol，免费确认一次 pH 0/14 与空气/稀有气体，可维持。真人弹窗，AI 选环境。可按 0.01 mol 拆分，不超过单张余量或额度，`round2(x)=Math.round(x*100)/100`。普通投放结算完奖励、塞牌和胜负后，若未获胜且额度为零，引擎自动换人一次。确认环境后可主动空过。方向 ±1 环形推进。单机与服务端各自按 `nextAIIntent` 约 1 秒一步，保留 20 步保护、关键计量候选剪枝，别在界面一次跑完整个 `aiTakeTurn`。
 - **配平**　基线为 84 个物种记录、16 组白名单共 48 种可抽物种。酸/碱分别 35/33 条半反应，自动组合 545/479 条总反应。数量仅用于比较。半反应正系数消耗、负系数生成。按电子最小公倍数反向叠加，消去电子，校验元素含 H/O 及电荷，去重并排除同元素组合。电势源是半反应对的 E°，不要用物种单值代替。跨三区按当前环境选最大正 `round2(E°氧化剂−E°还原剂)`，默认同分按 ID。
 - **连锁**　`groups=min(氧化剂mol/a,还原剂mol/b)`，勿先舍入组数。按比例消耗、分流，重新搜索，最多 100 步。主动奖励 `min(5,round2(Σ n×groups))`，n 为总式每组电子数。每步两种实际用量加环境 H⁺/OH⁻ 净耗或净产的量计入 `totalConsumed`，水只记配平和明细。普通塞牌取主动累计总消耗向下取整。与蒸馏、过滤、洗气共用 `penaltyShares`。双人塞牌全部给对手，不绕回，不限 5 张。三人及以上沿方向每席至多一次、最多 5 张，可绕到出牌者。按实际抽到的张数记录，抵挡只适用于既有功能牌。
 - **环境转换**　`chem-data.ts` 中 `SPECIAL_REACTIONS` 仅做七项单向形式水解，`REVERSIBLE_FORMS` 独立定义 14 对形态并生成酸侧映射。先水解、合并，再执行可逆转换。切酸时释放 Ag⁺、Cu⁺ 的私有余量，CrO₄²⁻ 余 0.01 mol 以溶液牌保留并计容量，不能重复记账。形态日志按现有 passive 行进入 CSV，不计电子、奖励和塞牌。学习面板和开始场景共用该映射。确认环境不搜索普通主动连锁，发生爆仓时保留原换人流程。

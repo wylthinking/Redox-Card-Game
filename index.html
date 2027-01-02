@@ -55,7 +55,7 @@
  <div class="setup-secondary-actions"><button id="leave" class="menu-btn">离开房间</button><button class="menu-btn" id="room-start">开始对局</button></div>
 </div></div>
 <div id="notice" role="status" hidden></div>
-<div class="app-shell"><header class="topbar"><a class="brand" href="#"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></a><div class="tool-launch"><button class="chip" id="record-btn">对局记录</button><button class="chip" id="learn-btn">学习面板</button></div><div class="environment"><span class="pulse"></span><span id="ph-label">极酸 · pH 0</span><span class="divider"></span><span id="air-label">空气</span><span class="direction-badge" id="direction-label">顺时针 →</span></div><div class="turn-tools"><span class="ap-label">行动额度</span><strong id="ap">1.00 <small>mol</small></strong><button id="env-reopen" class="chip" hidden>选择环境</button><button id="rules-btn" class="chip">查看规则</button><button id="settings-btn" class="chip">返回设置</button><button id="end-turn" class="end-btn">结束回合 <span>→</span></button><button id="restart" class="chip" hidden>返回开始界面</button></div></header>
+<div class="app-shell"><header class="topbar"><div id="table-preferences" role="group" aria-label="显示与音效"></div><a class="brand" href="#"><span class="brand-mark">⇄</span><span><b>REDOX</b><small>氧化还原实验室</small></span></a><div class="tool-launch"><button class="chip" id="record-btn">对局记录</button><button class="chip" id="learn-btn">学习面板</button></div><div class="environment"><span class="pulse"></span><span id="ph-label">极酸 · pH 0</span><span class="divider"></span><span id="air-label">空气</span><span class="direction-badge" id="direction-label">顺时针 →</span></div><div class="turn-tools"><span class="ap-label">行动额度</span><strong id="ap">1.00 <small>mol</small></strong><button id="env-reopen" class="chip" hidden>选择环境</button><button id="rules-btn" class="chip">查看规则</button><button id="settings-btn" class="chip">返回设置</button><button id="end-turn" class="end-btn">结束回合 <span>→</span></button><button id="restart" class="chip" hidden>返回开始界面</button></div></header>
 <section id="winner-screen" role="status" class="glass hidden">
  <div id="result-profile"></div><strong id="winner-text"></strong><span id="winner-detail"></span>
  <button class="chip" id="winner-close">收起横幅 ×</button>
@@ -112,7 +112,7 @@
  <button class="play-btn" id="block-btn">王炸抵挡 · 加钠 + 通氟</button>
  <button class="menu-btn" id="accept-btn">接受摸牌</button>
 </div></div>
-<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>主动连锁按总消耗向下取整塞牌。双人局全给对手，三人及以上每席最多 5 张，沿方向传一圈。确认环境或主动连锁结束后，部分单质金属会自发析氢，无奖励、不塞牌。</li><li>同时拥有加钠、通氟可消耗 2.00 mol 额度打出王炸。清空三区后全员各摸一张。有铀效果时，每人手中随机两种可变价物质分别升至最高、降至最低价。王炸无奖励并结束回合。</li><li>受到其他玩家的非铀功能牌加牌时，可消耗这两张牌抵挡，无需回合额度。抵挡终止该次溢出，独立的全员摸牌只免本人。普通反应塞牌不可抵挡。</li></ul></div></div>
+<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>确认环境后可不出牌直接结束回合。普通出牌结算后额度为零时自动结束回合。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>主动连锁按总消耗向下取整塞牌。双人局全给对手，三人及以上每席最多 5 张，沿方向传一圈。确认环境或主动连锁结束后，部分单质金属会自发析氢，无奖励、不塞牌。</li><li>同时拥有加钠、通氟可消耗 2.00 mol 额度打出王炸。清空三区后全员各摸一张。有铀效果时，每人手中随机两种可变价物质分别升至最高、降至最低价。王炸无奖励并结束回合。</li><li>受到其他玩家的非铀功能牌加牌时，可消耗这两张牌抵挡，无需回合额度。抵挡终止该次溢出，独立的全员摸牌只免本人。普通反应塞牌不可抵挡。</li></ul></div></div>
 <div id="last-turn-screen" class="winner-screen hidden"><div class="winner-card glass rules-card"><button id="last-turn-close" class="modal-close">×</button><p class="eyebrow">LAST TURN / 对局记录</p><h2>最后回合记录</h2><div id="last-turn-logs" class="logs"></div></div></div>
 
 <dialog class="account-dialog" id="auth-dialog" aria-labelledby="auth-title">
@@ -169,4 +169,12 @@
  <ol id="audit-list"></ol></section>
 </dialog>
 <p id="boot-error" role="alert">游戏模块未加载。请双击 start.bat 或运行 npm start，然后打开本次终端打印的 http://localhost 地址并刷新。</p>
+<dialog id="confirm-dialog" class="account-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+ <h2 id="confirm-title">确认操作</h2>
+ <p id="confirm-message"></p>
+ <form method="dialog">
+  <button class="chip" value="cancel" autofocus>取消</button>
+  <button class="play-btn" id="confirm-accept" value="accept">确认</button>
+ </form>
+</dialog>
 <script type="module" src="/src/client/main.ts"></script></body></html>

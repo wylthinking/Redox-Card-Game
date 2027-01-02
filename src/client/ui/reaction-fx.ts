@@ -2,7 +2,7 @@ import type {Layout} from './card-fx.ts';
 import type {RecordEvent} from '../../shared/types.ts';
 import {pretty} from '../hand-view.ts';
 import {SPECIES_DB} from '../../shared/chem-data.ts';
-import {center,lite,compact,shift,animate,effect,fly,pulse,type Point} from './motion.ts';
+import {center,enabled,lite,compact,shift,animate,effect,fly,pulse,type Point} from './motion.ts';
 
 const byId=(id:string)=>document.getElementById(id);
 const pool=()=>center(byId('solution-cards').getBoundingClientRect());
@@ -38,56 +38,99 @@ function scatter(old:Layout,kind:string){
   fly(effect('shard '+(blast?'blast':'evaporate'),p,pretty(f)),[{transform:'scale(1)',opacity:.95},{transform:target,opacity:0}],blast?780:540,i++*9,'ease-in');
  }
 }
-function reaction(record:RecordEvent,old:Layout,next:Layout,start:Point,delay:number){
- const {oxHalf,redHalf,consumed,produced,playedCard,passive}=record;
- const first=playedCard&&consumed[playedCard]?playedCard:redHalf.from;
- const second=first===redHalf.from?oxHalf.from:redHalf.from;
- const a=first===playedCard?start:at(old,first)??pool(),b=at(old,second)??pool();
- const target={x:b.x-34,y:b.y-12};
- const offset=shift(target.x-a.x,target.y-a.y);
- const piece=effect('reagent',a,pretty(first));
- piece.title=record.totalEquation;
- fly(piece,[{transform:shift(0,0),opacity:1},{transform:offset,opacity:1,offset:280/450},
-  {transform:shift(b.x-a.x,b.y-a.y)+' scale(.4)',opacity:0}],450,delay,'ease-in-out');
- fly(effect('partner',b,pretty(second)),[{transform:'scale(1)'},{transform:shift(-12,0)+' scale(.45)',opacity:0}],170,delay+280);
- const donor=first===oxHalf.from?target:b,acceptor=first===oxHalf.from?b:target;
- fly(effect('electron',donor,'e⁻'),[{transform:'scale(.7)'},{transform:shift(acceptor.x-donor.x,acceptor.y-donor.y-24),opacity:0}],170,delay+280);
- const label=effect('transfer',b,record.electronTransfer.toFixed(2)+' mol e⁻ · '+record.deltaE+' V');
- fly(label,[{opacity:0},{opacity:1,offset:.2},{translate:'0px -58px',opacity:0}],700,delay+310);
+// Timings share one action clock. All offsets are relative to the step start.
+export const REACTION_TIMING={limit:8,step:240,gap:10,impact:90,separate:110,batch:180} as const;
+const {step,impact,separate,gap,limit,batch}=REACTION_TIMING;
+type Step=RecordEvent&Required<Pick<RecordEvent,'oxHalf'|'redHalf'|'produced'>>;
+function complete(r:RecordEvent):r is Step{
+ return !!(r.oxHalf?.from&&r.redHalf?.from&&r.produced);
+}
+function marker(kind:string,point:Point,index:number,label=''){
+ const node=effect('reaction-step '+kind,point,label);
+ node.dataset.step=String(index+1);
+ return node;
+}
+function flash(point:Point,index:number,delay:number,kind:string,ms:number){
+ fly(marker('glow '+kind,point,index),[
+  {scale:.18,opacity:0},{scale:1,opacity:1,offset:.3},{scale:1.55,opacity:0}
+ ],ms,delay,'ease-out');
+}
+function reaction(record:Step,old:Layout,next:Layout,start:Point,index:number,delay:number,positions:Map<string,Point>){
+ const {oxHalf,redHalf,produced,playedCard,passive}=record;
+ const mid=pool();
+ const reactants=[oxHalf.from,redHalf.from];
+ // Reuse a previous product's landing point even if it has vanished from the final board.
+ const sources=reactants.map((f,i)=>{
+  const pos=positions.get(f)??(f===playedCard?start:at(old,f));
+  return pos&&Math.hypot(pos.x-mid.x,pos.y-mid.y)>44?pos:
+   {x:mid.x+(i?1:-1)*Math.min(96,innerWidth*.22),y:mid.y};
+ });
+ if(Math.hypot(sources[0].x-sources[1].x,sources[0].y-sources[1].y)<64){
+  sources[0]={x:mid.x-72,y:mid.y};sources[1]={x:mid.x+72,y:mid.y};
+ }
+ reactants.forEach((f,i)=>{
+  const from=sources[i];
+  const ghost=marker(i?'partner':'reagent vanish',from,index,pretty(f));
+  ghost.title=record.totalEquation??'';
+  fly(ghost,[
+   {transform:shift(0,0),opacity:1},
+   {transform:shift(mid.x-from.x,mid.y-from.y)+' scale(.5)',opacity:0}
+  ],impact,delay,'ease-in');
+ });
+ const donor=sources[0];
+ fly(marker('electron',donor,index,'e⁻'),[
+  {transform:'scale(.7)',opacity:1},
+  {transform:shift(mid.x-donor.x,mid.y-donor.y-8),opacity:0}
+ ],impact,delay,'ease-in');
+ flash(mid,index,delay+impact-12,passive?'passive':'impact',95);
+ if(record.electronTransfer!=null&&record.deltaE!=null){
+  const label=marker('transfer',mid,index,record.electronTransfer.toFixed(2)+' mol e⁻ · '+record.deltaE+' V');
+  fly(label,[{opacity:0},{opacity:1,offset:.16},{opacity:1,offset:.72},{opacity:0}],step-impact,delay+impact);
+ }
  let n=0;
  for(const [f,mol] of Object.entries(produced)){
   if(!mol||['H+','OH-','H2O'].includes(f))continue;
   const phase=SPECIES_DB[f]?.state;
   const tone=phase==='gas'?'gas':phase==='solid'?'solid':'aqueous';
-  const dest=at(next,f)??center(byId(tone==='gas'?'gas-cards':tone==='solid'?'solid-cards':'solution-cards').getBoundingClientRect());
-  const dx=dest.x-b.x,dy=dest.y-b.y;
-  const t=delay+450+n++*70;
-  glow(b,passive?'passive':tone,t);
-  fly(effect('product '+tone,b,pretty(f)),[
-   {transform:'scale(.45)'},{transform:shift(dx*.5,dy*.5+(tone==='solid'?58:tone==='gas'?-72:-18))+' scale(1.1)',opacity:1},
-   {transform:shift(dx,dy),opacity:0}
-  ],420,t+200,'ease-in-out');
-  pulse(next.zones.get(f),t+590);
+  const zone=tone==='gas'?'gas-cards':tone==='solid'?'solid-cards':'solution-cards';
+  const dest=at(next,f)??center(next.zoneBounds.get(zone));
+  positions.set(f,dest);
+  const sign=n++%2?1:-1;
+  const dy=tone==='gas'?-38:tone==='solid'?38:sign*12;
+  fly(marker('product '+tone,mid,index,pretty(f)),[
+   {transform:'translate3d(0,0,0) scale(.5)',opacity:1},
+   {transform:shift(sign*48,0)+' scale(1)',opacity:1,offset:.20},
+   {transform:shift(sign*56,dy),opacity:1,offset:.39},
+   {transform:shift(dest.x-mid.x,dest.y-mid.y),opacity:0}
+  ],step-separate,delay+separate,'linear');
  }
 }
+function timeline(records:RecordEvent[],old:Layout,next:Layout,start:Point,delay:number){
+ const rows=records.filter(r=>complete(r)||r.type==='reaction'||r.type==='spontaneous'||r.oxHalf||r.redHalf);
+ const positions=new Map<string,Point>();
+ // A summary alone confirms a reaction, but cannot supply identities or the step count.
+ if(!rows.length&&records.some(r=>r.type==='chain'))flash(pool(),0,delay,'summary',batch);
+ for(const [i,row] of rows.slice(0,limit).entries()){
+  const time=delay+i*(step+gap);
+  if(complete(row))reaction(row,old,next,start,i,time,positions);
+  else flash(pool(),i,time,'summary',batch);
+ }
+ if(rows.length>limit)flash(pool(),limit,delay+limit*(step+gap),'batch',batch);
+ return rows.length>0;
+}
 export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,origin?:DOMRect,sweeping=false){
+ if(!enabled())return;
  const play=records.find(r=>r.type==='play'),utility=records.find(r=>r.type==='utility'&&r.playedCard&&(!r.bomb||r.bomb.kind==='clear'))?.playedCard;
  const start=origin?center(origin):pool();
- const chain=records.filter(r=>r.oxHalf&&r.redHalf);
  const end=play?(at(next,play.playedCard)??pool()):start;
- if(lite()){
-  const burst=records.some(r=>r.type==='burst');
-  if(play||utility||chain.length||burst)glow(end,burst?'burst':'',0);
-  if(utility==='逆转')pulse(byId('direction-label'));
-  return;
- }
+ const reacting=timeline(records,old,next,end,play&&!lite()?110:0);
+ if(lite())return;
  if(play){
   const target=shift(end.x-start.x,end.y-start.y);
   fly(effect('play-ghost',start,pretty(play.playedCard)),[
    {transform:'scale(1)',opacity:1},{transform:target,opacity:1,offset:.85},{transform:target+' scale(.88)',opacity:0}
-  ],300,0,'cubic-bezier(.215,.61,.355,1)');
+  ],reacting?110:300,0,'cubic-bezier(.215,.61,.355,1)');
  }
- chain.slice(0,compact.matches?2:5).forEach((r,i)=>reaction(r,old,next,end,(play?300:0)+i*235));
  const burst=records.some(r=>r.type==='burst');
  const blast=utility==='通氟'||utility==='加钠';
  if(utility==='逆转'){
@@ -102,7 +145,7 @@ export function reactionEffects(records:RecordEvent[],old:Layout,next:Layout,ori
   animate(document.querySelector('.solution-panel'),[{boxShadow:'inset 0 0 70px #df453680'},{boxShadow:'none'}],850);
   animate(byId('meter-fill'),[{width:'100%',background:'#d63f38'},{width:'0%',background:'#d63f38'}],620);
  }
- if(sweeping)return;
+ if(sweeping||reacting)return;
  for(const [f,node] of next.zones){
   const prior=old.zones.get(f);
   if(blast){

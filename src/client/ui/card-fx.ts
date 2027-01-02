@@ -51,7 +51,7 @@ function deal(target:DOMRect,delay:number,opening:boolean,count:number,card?:Car
 function draw(before:TableView,after:TableView,old:Layout,next:Layout,wait=0){
  let serial=0;
  const shifted=new Set<HTMLElement>();
- for(const [id,node] of next.hand){
+ if(!lite())for(const [id,node] of next.hand){
   const last=old.rects.get(old.hand.get(id)),dest=next.rects.get(node);
   if(!last||shifted.has(node))continue;
   shifted.add(node);
@@ -119,8 +119,8 @@ export function beforePaint(s:TableView,restore:boolean){
   const origin=old.rects.get(old.hand.get(source?.id))??old.seats[player];
   const bomb=records.some(r=>r.bomb?.kind==='clear');
   const phChanged=before.env.ph!==s.env.ph;
-  if(bomb||phChanged)playTableWave(bomb?'bomb':s.env.ph,old);
-  draw(before,s,old,next,bomb?(lite()?300:440):0);
+  if(!lite()&&(bomb||phChanged))playTableWave(bomb?'bomb':s.env.ph,old);
+  draw(before,s,old,next,bomb&&!lite()?440:0);
   if(!bomb)reactionEffects(records,old,next,origin,phChanged);
  });
 }

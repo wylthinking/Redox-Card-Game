@@ -1,6 +1,6 @@
 import {isRoomView} from './src/shared/protocol.ts';
 import {bombPair} from './src/shared/bomb.ts';
-import {createGame,makeCard,playCard,uraniumElement,normalizeSpeciesForEnvironment,setEnvironment} from './src/shared/engine.ts';
+import {createGame,makeCard,playCard,endTurn,uraniumElement,normalizeSpeciesForEnvironment,setEnvironment} from './src/shared/engine.ts';
 import {recordsCSV} from './src/shared/records.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -221,7 +221,11 @@ await withServer(async origin=>{
    const liquid=hostHand.find(c=>c.species.charge!==0),distill=utility(hostHand,'蒸馏');
    if(!defended&&counter&&liquid&&distill){
     await send(host,env);await send(host,{type:'playCard',cardId:liquid.id,mol:1});
-    await send(host,{type:'endTurn'});await send(peer,env);await send(peer,{type:'endTurn'});
+    assert.equal(a.state.currentPlayer,1);assert.equal(a.state.turn,2);
+    assert(a.state.envSwitchAvailable&&a.state.logs.some(l=>l.type==='end'&&l.text.includes('自动')));
+    await send(host,{type:'endTurn'},409);
+    await send(peer,env);await send(peer,{type:'endTurn'});
+    assert.equal(b.state.turn,3);assert.equal(b.state.hands[1].length,other.length);
     await send(host,env);await send(host,{type:'utility',cardId:distill.id});
     assert.equal(a.state.pendingDefense.player,1);assert.deepEqual(a.state.pendingDefense,b.state.pendingDefense);
     const replay=await stream(peer);assert.deepEqual(await replay.next(),b);await replay.close();
@@ -242,13 +246,16 @@ await withServer(async origin=>{
      if(x.id===y.id)continue;
      const test=createGame(2,4,{atmosphere:'inert'});
      test.hands[0]=[structuredClone(x),structuredClone(y),makeCard('Na+')];
-     playCard(test,0,x.id);test.actionPoints=1;playCard(test,0,y.id);
+     setEnvironment(test,'acid','inert');playCard(test,0,x.id);
+     if(test.currentPlayer!==1)continue;
+     setEnvironment(test,'acid','inert');endTurn(test);setEnvironment(test,'acid','inert');
+     playCard(test,0,y.id);
      if(test.actionPoints>=2){first=x;second=y;break outer}
     }
     if(!first)continue;
     const bomb={type:'bomb',...sodium};
     await send(host,bomb,400);await send(host,env);await send(host,bomb,400);
-    await send(host,{type:'playCard',cardId:first.id,mol:1});await send(host,{type:'endTurn'});
+    await send(host,{type:'playCard',cardId:first.id,mol:1});assert.equal(a.state.currentPlayer,1);
     await send(peer,env);await send(peer,{type:'utility',cardId:uranium.id});
     await send(peer,{type:'uraniumChoice',cardId:target.id});
     await send(host,env);await send(host,{type:'playCard',cardId:second.id,mol:1});

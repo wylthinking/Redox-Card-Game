@@ -1,5 +1,5 @@
 import {createServer as createVite} from 'vite';
-import {testMenu,testMotion,testCardPanel} from './motion-test.mjs';
+import {testMenu,testMotion,testCardPanel,testLevels} from './motion-test.mjs';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -75,7 +75,7 @@ async function withFrontend(test){
    await click('#hand .card:not(.utility-card)');
    await type('#mol-input','0.37');
    await click('#play-card');
-   assert(await js("document.body.dataset.view==='game'&&!document.querySelector('#modal').offsetWidth"));
+   await wait("document.body.dataset.view==='game'&&!document.querySelector('#modal').offsetWidth");
    console.log('Production Vite assets, single-player and 0.37 mol split passed');
   });
   const vite=await createVite({logLevel:'error',server:{host:'127.0.0.1',port:await testPort(),strictPort:true,
@@ -104,7 +104,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
    assert.equal(await js("document.querySelector('#settings-dialog').querySelectorAll('input,select,textarea').length"),0);
   }
   await click(cancel);
-  assert(!await visible(screen));
+  await wait("!document.querySelector('"+screen+"').offsetWidth");
   assert(await visible('#landing-screen'));
  }
  await click('#settings-menu-btn');
@@ -170,7 +170,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
   }
   await click('#profile-btn');await click('#change-password');await type('#current-password',password);
   await change(changed);await click('#profile-btn');
-  await js("(()=>{const old=window.confirm;window.confirm=()=>true;document.querySelector('#logout-all').click();window.confirm=old})()");
+  await click('#logout-all');await click('#confirm-accept');
   await wait("!document.querySelector('#guest-actions').hidden");
   assert(await js("!localStorage.getItem('redox.account.v1')"));
   await signIn('test_admin',context.adminPassword);
@@ -332,7 +332,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  await wait("document.querySelector('#env-modal').offsetWidth");
  await click('#confirm-env');
  await wait("!document.querySelector('#env-modal').offsetWidth");
- await js("window.confirm=()=>true");await click('#settings-btn');
+ await click('#settings-btn');await click('#confirm-accept');
  await wait("document.body.dataset.view==='start'");
  await guest.wait("document.body.dataset.view==='start'");
  // Play a real two-seat match through the UI. Skip deals with forced
@@ -357,7 +357,8 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
    if(await js("document.querySelector('#reaction-state').innerText.includes('实验完成')")){
     won=true;break;
    }
-   await click('#end-turn');await guest.wait(env);
+   if(await js("!document.querySelector('#end-turn').disabled"))await click('#end-turn');
+   await guest.wait(env);
    await guest.click('#confirm-env');await guest.wait('!'+env);
    if(i===0&&await guest.js("!!document.querySelector('.card:not(.utility-card)')")){
     await guest.click(normal);await guest.type('#mol-input','0.01');await guest.click('#play-card');
@@ -367,7 +368,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
   }
   if(!won){
    if(await js(env)){await click('#confirm-env');await wait('!'+env)}
-   await click('#settings-btn');
+   await click('#settings-btn');await click('#confirm-accept');
    await wait("document.body.dataset.view==='start'");await guest.wait("document.body.dataset.view==='start'");
   }
  }
@@ -392,7 +393,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{ok:true});
  await click('#online-btn');await click('#create-room-btn');await click('#start-game');
  await wait("document.body.dataset.view==='lobby'");
- await click('#leave');await wait("document.body.dataset.view==='start'");
+ await click('#leave');await click('#confirm-accept');await wait("document.body.dataset.view==='start'");
  console.log('Online final passed: both clients retained result and exited independently; health and new room passed');
 
  });
@@ -426,15 +427,14 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
     for(let i=0;i<4;i++){
      click('.card');click('#play-card');
      if(i===3&&q('#reaction-state').innerText.includes('实验完成'))return true;
-     if(q('#env-modal').offsetWidth)break;
      if(i<3){
-      click('#end-turn');
+      if(q('#env-modal').classList.contains('hidden'))click('#end-turn');
       for(let seat=1;seat<12;seat++){click('#confirm-env');click('#end-turn')}
       click('#confirm-env');
      }
     }
    }
-   if(q('#env-modal').offsetWidth)click('#confirm-env');
+   if(!q('#env-modal').classList.contains('hidden'))click('#confirm-env');
    click('#settings-btn');q('#player-count').value=12;q('#ai-count').value=0;q('#hand-count').value=4;click('#start-game');
   }
   return false
@@ -447,7 +447,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  await click('#last-turn-close');assert(await visible('#winner-screen'));assert(!await visible('#landing-screen'));
  assert(await visible('.arena'));await click('#all-hands');
  assert.equal(await js("document.querySelectorAll('#review-hands strong').length"),12);
- await click('#winner-close');assert(!await visible('#winner-screen'));assert(await visible('#review-hands'));
+ await click('#winner-close');await wait("!document.querySelector('#winner-screen').offsetWidth");assert(await visible('#review-hands'));
  await click('#restart');assert(await visible('#landing-screen'));
  // Stage the pre-burst board only. The unchanged engine handles the environment conversion.
  await click('#single-player-btn');await type('#player-count','2');await type('#ai-count','0');await click('#start-game');
@@ -574,5 +574,6 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  assert(exported[2].includes('MnO4-')&&exported[2].includes('1.85')&&exported[2].includes('Fe3+'));
  console.log('7 utility clicks, empty defaults, host hands, action choices, half filters, drag/fold, CSV passed');
  await click('#restart');await testMotion({js,click,type,send,wait});await testCardPanel({js,click,type,send,wait});
+ await testLevels({js,click,type,send,wait});
  console.log('Browser passed: burst continuation,  2 clients, delayed result, last turn, draft, blur, limits, 0.37, digit wheels, mobile, room, reload, local, AI');
 }));

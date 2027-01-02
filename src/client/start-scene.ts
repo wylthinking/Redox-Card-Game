@@ -1,7 +1,6 @@
 import {pretty} from './hand-view.ts';
 import {motionLevel} from './preferences.ts';
 import {ScenePhysics,dt} from './scene-physics.ts';
-import {compact} from './ui/motion.ts';
 import {playWave,viewport,type WaveKind} from './ui/wave.ts';
 
 export function initStartScene(){
@@ -13,7 +12,7 @@ export function initStartScene(){
  const flashes=Array.from({length:6},()=>{
   const el=document.createElement('i');el.className='spark';layer.append(el);return el;
  });
- let next=0,frame=0,last=0,acc=0,interval=0,hold=0;
+ let next=0,frame=0,last=0,acc=0,hold=0;
  world.flash=(x,y)=>{
   const spark=flashes[next++%flashes.length];
   spark.style.left=x+'px';spark.style.top=y+'px';
@@ -39,32 +38,47 @@ export function initStartScene(){
     el.style.fontSize=Math.min(p.w*.26,p.w*1.35/label.length)+'px';
    }
    const tilt=Math.max(-13,Math.min(13,p.vx*.028));
-   el.style.transform='translate3d('+(p.x-p.w/2)+'px,'+(p.y-p.h/2)+'px,0) rotate('+tilt+'deg)';
+   // Render the sub-step remainder at display refresh, including >120 Hz.
+   const x=p.x+p.vx*acc-p.w/2,y=p.y+p.vy*acc-p.h/2;
+   el.style.transform='translate3d('+x+'px,'+y+'px,0) rotate('+tilt+'deg)';
   }
  }
  function tick(now:number){
-  frame=requestAnimationFrame(tick);
-  if(last&&now-last<interval-1)return;
-  acc+=last?Math.min(.1,(now-last)/1000):dt;
+  frame=0;
+  acc+=last?Math.max(0,Math.min(.1,(now-last)/1000)):dt;
   last=now;
   while(acc>=dt){world.step();acc-=dt}
   paint();
+  frame=requestAnimationFrame(tick);
  }
  function reset(){
   world.clear();paint();last=acc=0;
   for(const a of scene.getAnimations({subtree:true}))a.cancel();
  }
+ function stop(){
+  cancelAnimationFrame(frame);frame=last=0;
+ }
  function sync(){
-  cancelAnimationFrame(frame);last=0;
   const view=document.body.dataset.view;
   const visible=view==='start'||view==='join'||(view==='setup'&&document.getElementById('setup-motion').hidden);
   scene.hidden=!visible;
   const dim=view!=='start'||!!document.querySelector('dialog[open]');
   const level=motionLevel();
   scene.classList.toggle('dim',dim);
-  interval=dim?80:level==='lite'?50:compact.matches?33:16;
-  if(!visible||level==='off'){finishWave?.();reset();return}
-  if(!document.hidden&&!hold&&!finishWave)frame=requestAnimationFrame(tick);
+  layer.hidden=!visible||level!=='full';
+  if(layer.hidden){
+   stop();
+   finishWave?.();
+   clearTimeout(hold);hold=0;
+   clear.disabled=level!=='full';
+   clear.querySelector('span').textContent='王炸';
+   reset();
+   return;
+  }
+  clear.disabled=!!hold||!!finishWave;
+  if(document.hidden||hold||finishWave){stop();return}
+  // Opening a dialog changes contrast only. Keep the existing clock and rAF.
+  if(!frame)frame=requestAnimationFrame(tick);
  }
  function resize(){
   finishWave?.();
@@ -75,7 +89,7 @@ export function initStartScene(){
  const phButtons=document.querySelectorAll<HTMLButtonElement>('.ph-switch button');
  function sweep(kind:WaveKind){
   if(finishWave)return;
-  cancelAnimationFrame(frame);
+  stop();
   clear.disabled=true;
   for(const button of phButtons)button.disabled=true;
   const done=()=>{
@@ -93,7 +107,11 @@ export function initStartScene(){
    }
    sync();
   };
-  if(motionLevel()==='off'){done();return}
+  if(motionLevel()!=='full'){
+   if(kind!=='bomb')world.setPhase(kind);
+   for(const button of phButtons)button.disabled=false;
+   return;
+  }
   const targets=kind!=='bomb'?[]:nodes.flatMap((node,i)=>node.hidden?[]:[{
    rect:node.getBoundingClientRect(),
    hit:()=>{world.bodies[i].active=false;node.hidden=true}

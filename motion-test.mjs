@@ -66,6 +66,14 @@ export async function testMotion({js,click,type,send,wait}){
  const coord=pool+'.firstChild.style.transform';
  const before=await js(coord);
  await delay(135);assert.notEqual(await js(coord),before);
+ assert.equal(await js(`(async()=>{
+  const frames=new Set();
+  for(let i=0;i<10;i++){
+   await new Promise(requestAnimationFrame);
+   frames.add([...document.querySelectorAll('#solution-cards .species-pill')].map(n=>n.style.transform).join());
+  }
+  return frames.size;
+ })()`),10,'continuous pool frames');
  await js(pool+".style.cssText='width:100px;height:120px;min-height:120px;flex:none'");
  await wait(pool+".dataset.motion==='dense'");
  assert.equal(await js(coord),'');
@@ -74,7 +82,7 @@ export async function testMotion({js,click,type,send,wait}){
  for(const level of ['lite','off','full']){
   await click('#settings-btn');await click('#setup-motion');await click('#setup-cancel');
   assert.equal(await js("document.documentElement.dataset.motion"),level);
-  await wait(pool+".dataset.motion==='"+(level==='off'?'paused':'moving')+"'");
+  await wait(pool+".dataset.motion==='"+(level==='full'?'moving':'paused')+"'");
   assert.equal(await js("document.querySelector('#capacity').textContent"),'0.63');
  }
  for(const value of ['reduce','no-preference']){
@@ -100,8 +108,8 @@ export async function testMotion({js,click,type,send,wait}){
  await js("window.realAnimate=Element.prototype.animate;Element.prototype.animate=()=>{throw Error('WAAPI unavailable')}");
  await click('#hand .card');await click('#play-card');
  await js('Element.prototype.animate=window.realAnimate');
- assert(await js("!document.querySelector('.fx-node')&&document.querySelector('#hand-size').innerText==='1'"));
- await click('#end-turn');
+ assert(await js("!document.querySelector('.fx-node')&&document.querySelectorAll('.seat b')[1].innerText.startsWith('1 张')"));
+ assert(await js("!document.querySelector('#env-modal').classList.contains('hidden')&&document.querySelector('#round').textContent==='3'"),'auto-end exactly once');
  await stage("s.solution=[c('Ag+',.5),c('O2^2-',.25)];s.solids=[];s.gases=[];");
  await click('#end-turn');await js("document.querySelector('#turn-atmosphere').value='air'");
  await click('#confirm-env');await click('#end-turn');
@@ -126,7 +134,7 @@ export async function testCardPanel({js,click,type,send,wait}){
   await mouse('mousePressed',p.x,p.y);await mouse('mouseReleased',p.x,p.y);
  };
  const stage=async (fixture,ph='acid',ai='0')=>{
-  if(await js("document.querySelector('#env-modal').offsetWidth>0"))await click('#confirm-env');
+  if(await js("!document.querySelector('#env-modal').classList.contains('hidden')"))await click('#confirm-env');
   await click('#settings-btn');await type('#player-count','2');await type('#ai-count',ai);await click('#start-game');
   await js(`(async()=>{
    const {localTransport:t}=await import('/src/client/transport.ts'),{makeCard:c}=await import('/src/shared/engine.ts');
@@ -141,6 +149,37 @@ export async function testCardPanel({js,click,type,send,wait}){
   await click('#confirm-env');
  };
  await size(1366,800);
+ await stage("s.hands[0]=[c('Na+'),c('Na+'),c('I-'),c('Cu2+'),c('Ag+'),c('Fe2+')];s.solution=[c('Na+',.1),c('I-',2.5),c('Cu2+'),c('Cl-'),c('Fe2+'),c('Zn2+')];s.gases=[c('O2',.2),c('H2',3)];s.solids=[c('Ag',.1),c('Cu',3)];");
+ const prefs="JSON.parse(localStorage.getItem('redox.appearance.v1'))";
+ const saved=await js(prefs);
+ await hit('#table-theme-btn');await hit('#table-sound-btn');await hit('#table-motion-btn');
+ const local=await js(prefs);
+ assert.notEqual(local.theme,saved.theme);assert.notEqual(local.muted,saved.muted);
+ assert.equal(local.motion,'lite');
+ assert(await js("['theme','sound','motion'].every(k=>document.getElementById(k+'-btn').title===document.getElementById('table-'+k+'-btn').title)"));
+ for(const width of [360,1366]){
+  await size(width,800);await delay(220);
+  const check=await js(`(()=>{
+   const controls=document.querySelector('#table-preferences').getBoundingClientRect();
+   const results={toolbar:controls.x<=30&&controls.y<=30&&document.documentElement.scrollWidth<=innerWidth};
+   for(const id of ['hand','solution-cards','solid-cards','gas-cards']){
+    const area=document.getElementById(id),rect=area.getBoundingClientRect(),css=getComputedStyle(area);
+    const cards=[...area.children].map(el=>el.getBoundingClientRect());
+    const left=rect.left+area.clientLeft+parseFloat(css.paddingLeft),top=rect.top+area.clientTop+parseFloat(css.paddingTop);
+    results[id]=Math.abs(cards[0].x-left)<1&&Math.abs(cards[0].y-top)<1&&
+     (id==='hand'?cards[0].width>cards[1].width:cards[1].width>cards[0].width)&&
+     cards.every((r,i)=>!i||(r.top===cards[i-1].top?r.left>=cards[i-1].right:
+      Math.abs(r.left-left)<1&&r.top>=cards[i-1].bottom));
+   }
+   return results;
+  })()`);
+  assert(Object.values(check).every(Boolean),width+': '+JSON.stringify(check));
+ }
+ await hit('#table-theme-btn');await hit('#table-sound-btn');await hit('#table-motion-btn');
+ assert.equal((await js(prefs)).motion,'off');
+ await hit('#table-motion-btn');assert.deepEqual(await js(prefs),saved);
+ await wait("document.querySelector('#solution-cards').dataset.motion==='moving'");
+ console.log('Table settings sync and lite top-left flow with merged sizes passed at 360/1366');
  await stage("s.hands[0]=[c('Fe2+'),c('Fe2+',.62),c('Zn2+'),c('逆转'),c('Na+',12.34)];");
  await click('#record-btn');await click('#learn-btn');
  await hit('#hand .stack');
@@ -178,6 +217,13 @@ export async function testCardPanel({js,click,type,send,wait}){
  await hit('#play-card');assert(await js("!document.querySelector('#modal').hidden&&document.querySelector('#risk-warning').textContent.length>0"));
  await hit('[data-mol="max"]');await hit('#play-card');
  assert.equal(await js("document.querySelector('#capacity').textContent"),'1.00');
+ assert.equal(await js("document.querySelector('#round').textContent"),'2');
+ await click('#confirm-env');
+ const beforePass=await js("[...document.querySelectorAll('.seat b')].map(n=>n.innerText.split(' ')[0])");
+ await click('#end-turn');
+ assert.equal(await js("document.querySelector('#round').textContent"),'3');
+ assert.deepEqual(await js("[...document.querySelectorAll('.seat b')].map(n=>n.innerText.split(' ')[0])"),beforePass);
+ await click('#confirm-env');
  await hit('#hand .utility-card');await hit('#study-tab');
  assert(await js("document.querySelector('#study-pane').innerText.includes('当前环境无可用半反应/反应')"));
  await hit('#modal-close');
@@ -203,7 +249,7 @@ export async function testCardPanel({js,click,type,send,wait}){
    !document.querySelector('.wave-copies,.arena.sweeping')&&
    !!document.querySelector('#solid-cards [data-formula="Fe(OH)2"]')&&
    !!document.querySelector('#solution-cards [data-formula="Na+"]');
- })()`));
+ })()`),'pH wave matches final arena after toolbar layout');
  await wait("!document.querySelector('.sweep')");
  assert(await js("!!document.querySelector('#solid-cards [data-formula=\"Fe(OH)2\"]')&&!!document.querySelector('#solution-cards [data-formula=\"Na+\"]')"));
  await click('#end-turn');await js("document.querySelector('#turn-ph').value='acid'");await click('#confirm-env');
@@ -249,6 +295,37 @@ export async function testCardPanel({js,click,type,send,wait}){
  console.log('Card UI passed: pointer hit testing, drag, acid/base study, 3/4 drums, 0.01/0.37/safe limit, mobile, bomb and block');
 }
 
+async function testDialogs(js,level){
+ const report=await js(`(async()=>{
+  const q=id=>document.getElementById(id);
+  const auth=q('auth-dialog'),login=q('login-btn'),close=auth.querySelector('.modal-close');
+  const duration=()=>auth.getAnimations().filter(a=>a.transitionProperty==='opacity').map(a=>a.effect.getTiming().duration);
+  const settled=()=>Promise.all(auth.getAnimations().map(a=>a.finished.catch(()=>{})));
+  login.focus();login.click();
+  const entry=duration();await settled();
+  const paints=[];
+  for(let i=0;i<10;i++){
+   await new Promise(requestAnimationFrame);
+   paints.push([...document.querySelectorAll('#particles .scene-card:not([hidden])')].map(n=>n.style.transform).join());
+  }
+  close.click();const exit=duration();await settled();
+  const returned=document.activeElement===login;
+  for(let i=0;i<4;i++){login.click();close.click()}
+  login.click();await settled();
+  const focus=document.activeElement.id,duplicates=document.querySelectorAll('dialog[open]').length;
+  close.click();await settled();
+  return {entry,exit,returned,focus,duplicates,frames:new Set(paints).size,hidden:q('particles').hidden,closed:auth.offsetWidth===0};
+ })()`);
+ const durations=level==='off'?[]:[150];
+ assert.deepEqual(report.entry,durations);assert.deepEqual(report.exit,durations);
+ assert.equal(report.duplicates,1);assert.equal(report.focus,'username');
+ assert(report.returned&&report.closed);
+ assert.equal(report.hidden,level!=='full');
+ if(level==='full')assert.equal(report.frames,10,'continuous home frames behind login');
+ else assert.equal(report.frames,1);
+ console.log('Login fades / rapid focus / distinct positions over 10 frames',level,report.frames);
+}
+
 export async function testMenu({js,click,send,wait}){
  const size=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
  const active="document.querySelectorAll('#particles .scene-card:not([hidden])').length";
@@ -281,15 +358,18 @@ export async function testMenu({js,click,send,wait}){
  await size(1366,800);
  if(await js(mode)==='off')await click('#motion-btn');
  await wait(active+'>=6');
+ await testDialogs(js,'full');
  await click('#credits-btn');
  await wait("document.querySelector('#credits-dialog').open&&document.querySelector('#start-scene.dim')");
  assert.equal(await js("document.querySelectorAll('dialog[open]').length"),1);
  await click('#credits-dialog button');
  await click('#theme-btn');await click('#sound-btn');await click('#motion-btn');
  await send('Page.reload');
- await wait("document.body?.dataset.view==='start'&&"+mode+"==='lite'&&"+active+">0");
+ await wait("document.body?.dataset.view==='start'&&"+mode+"==='lite'&&"+active+"===0&&document.querySelector('#particles').hidden");
  assert(await js("document.documentElement.dataset.theme==='dark'&&document.querySelector('#sound-btn').ariaPressed==='false'"));
+ await testDialogs(js,'lite');
  await click('#motion-btn');assert.equal(await js(mode),'off');assert.equal(await js(active),0);
+ await testDialogs(js,'off');
  await click('#motion-btn');await wait(active+'>=2');
  await js("Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))");
  const frozen=await js(positions);
@@ -431,4 +511,99 @@ await click('#theme-btn');await click('#sound-btn');
  assert(Object.values(result).every(Boolean),JSON.stringify(result));
  await send('Emulation.clearDeviceMetricsOverride');
  console.log('Start scene passed: responsive controls, preferences, panel dimming, hidden, persistence, 30 staggered throws in 15s, area union and 80% cutoff/resume, directional sweeps, bomb contact and 4s clear, gas/solid collisions, pH retention, stable forms, merge size and fractional redox');
+}
+
+// Stage only the starting board. The actual engine produces eleven reactions;
+// inspect the overlay synchronously before even a fast first step can disappear.
+export async function testLevels({js,click,type,send,wait}){
+ const size=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+ const mode='document.documentElement.dataset.motion';
+ for(const level of ['full','lite','off']){
+  await size(level==='lite'?360:1366,level==='lite'?740:800);
+  await click('#settings-btn');
+  if(await js(mode)!==level)await click('#setup-motion');
+  assert.equal(await js(mode),level);
+  assert.equal(await js("JSON.parse(localStorage.getItem('redox.appearance.v1')).motion"),level);
+  await type('#player-count','2');await type('#ai-count','0');await click('#start-game');
+  assert.equal(await js("!!document.querySelector('.deal.opening')"),level!=='off');
+  await js(`(async()=>{
+   const {localTransport:t}=await import('/src/client/transport.ts');
+   const {makeCard:c,areaFor}=await import('/src/shared/engine.ts');
+   const dispatch=t.dispatch;
+   t.dispatch=function(s,a){
+    t.dispatch=dispatch;s.hands[0]=[c('Na+'),c('I-')];
+    for(const f of ['O2^2-','MnO4-','ClO3-','ClO-','H2S','I-','S','H2','O2','MnO2']){
+     const card=c(f,.2);s[areaFor(card.species)].push(card);
+    }
+    return dispatch.call(this,s,a);
+   };
+   document.querySelector('#turn-atmosphere').value='inert';
+   document.querySelector('#turn-ph').value='acid';
+  })()`);
+  await click('#confirm-env');
+  await wait("!document.querySelector('.deal.opening')");
+  assert(await js("document.querySelector('#particles').hidden"));
+  if(level!=='full')assert(await js("document.querySelector('#solution-cards').dataset.motion==='paused'&&![...document.querySelectorAll('#solution-cards .species-pill')].some(n=>n.style.transform)"));
+  const fades=await js(`(async()=>{
+   const n=document.querySelector('#modal');
+   const duration=()=>n.getAnimations().find(a=>a.transitionProperty==='opacity')?.effect.getTiming().duration||0;
+   document.querySelector('#hand .card').click();
+   const open=duration();
+   await Promise.all(n.getAnimations().map(a=>a.finished.catch(()=>{})));
+   document.querySelector('#modal-close').click();
+   return [open,duration(),n.inert];
+  })()`);
+  assert.deepEqual(fades,level==='off'?[0,0,true]:[150,150,true],level+' card fade');
+  await click('#hand .card');
+  const result=await js(`(()=>{
+   const q=s=>document.querySelector(s);
+   q('#play-card').click();
+   const nodes=[...document.querySelectorAll('.reaction-step')];
+   const timings=nodes.map(node=>{
+    const a=node.getAnimations()[0].effect,t=a.getTiming();
+    const [first,second,,last]=a.getKeyframes();
+    const shift=k=>k?.transform?new DOMMatrix(k.transform):null;
+    const dx=shift(second)?.m41,dy=shift(last)?.m42;
+    return {i:+node.dataset.step,start:t.delay,end:t.delay+t.duration,dx,dy,
+     title:node.title,cls:node.className,pass:getComputedStyle(node).pointerEvents==='none'};
+   });
+   const draw=!!q('.deal.other'),ghost=!!q('.play-ghost');
+   q('#record-btn').click();
+   const steps=[...document.querySelectorAll('#records b')].map(e=>e.textContent.replace('总式　','')).reverse();
+   q('#end-turn').click();
+   return {timings,draw,ghost,steps,turn:q('#round').textContent};
+  })()`);
+  assert.equal(result.steps.length,11);
+  assert.equal(result.turn,'2','engine advances while effects are playing');
+  assert.equal(result.draw,level!=='off');assert.equal(result.ghost,level==='full');
+  const times=result.timings;
+  if(level==='off'){assert.equal(times.length,0);continue}
+  assert.deepEqual(times.filter(t=>t.cls.includes('reagent')).map(t=>t.title),result.steps.slice(0,8));
+  assert(times.every(t=>t.pass));
+  let end;
+  for(let i=1;i<=9;i++){
+   const part=times.filter(t=>t.i===i);
+   const from=Math.min(...part.map(t=>t.start)),until=Math.max(...part.map(t=>t.end));
+   assert(until-from>0&&until-from<=250);
+   if(i>1)assert(from>=end&&from-end<=30);
+   end=until;
+   if(i===9){assert.equal(part.length,1);assert.match(part[0].cls,/batch/);break}
+   const [a,b]=part.filter(t=>t.cls.includes('product'));
+   assert(part.some(t=>t.cls.includes('impact')));
+   assert(part.some(t=>t.cls.includes('partner')));
+   if(b)assert(a.dx*b.dx<0);
+  }
+  assert(times.some(t=>t.cls.includes('product gas')&&t.dy<0));
+  assert(times.some(t=>t.cls.includes('product solid')&&t.dy>0));
+  await wait("!document.querySelector('.reaction-step')");
+  const fallback=await js(`(async()=>{
+   const {measureTable}=await import('/src/client/ui/card-fx.ts');
+   const {reactionEffects}=await import('/src/client/ui/reaction-fx.ts');
+   const layout=measureTable();reactionEffects([{type:'chain'}],layout,layout);
+   return [...document.querySelectorAll('.reaction-step')].map(n=>n.className);
+  })()`);
+  assert.equal(fallback.length,1);assert.match(fallback[0],/summary/);
+  await click('#confirm-env');
+ }
+ console.log('Motion levels passed: 11 real reactions, 8 ordered steps + batch, timings, phases, privacy fallback, nonblocking turns, draws, card fades and off');
 }

@@ -1,6 +1,7 @@
 import {messageOf} from '../../shared/protocol.ts';
 import {bombPair,BOMB_COST} from '../../shared/bomb.ts';
 import {renderStudy} from './card-study.ts';
+import {confirmAction,setPanelVisible} from './dialogs.ts';
 import {initMotion,skip} from './motion.ts';
 import {beforePaint,resetTableFx} from './card-fx.ts';
 import {layoutPool,resetPool} from '../solution-motion.ts';
@@ -53,7 +54,7 @@ function dispatchLocal(intent:EngineIntent){
  state=dispatched.state;
  return dispatched.result;
 }
-function hide(id:string,hidden=true){$('#'+id).classList.toggle('hidden',hidden)}
+function hide(id:string,hidden=true){setPanelVisible($('#'+id),!hidden)}
 function errorNotice(error:unknown){notify(messageOf(error))}
 
 const setupFields=['#player-count','#ai-count','#hand-count'].map(s=>document.querySelector<HTMLInputElement>(s));
@@ -105,7 +106,7 @@ function startGame(){
  try{state=createGame(playerCount,initialHand,config)}
  catch(error){$('#setup-error').textContent=messageOf(error);return}
  clearResult();
- document.body.dataset.view='game';$('#landing-screen').classList.add('hidden');$('#setup-screen').classList.add('hidden');envReady=false;render();beginTurn()
+ document.body.dataset.view='game';$('#landing-screen').classList.add('hidden');hide('setup-screen');envReady=false;render();beginTurn()
 }
 let roomMode=false;
 let members:RoomView['members']=[];
@@ -119,7 +120,7 @@ function playerName(i:number){
  return p?displayName(p):state.players[i].name;
 }
 function openSinglePlayerSetup(createRoom=false){
- skip();closeModal();
+ skip();resetPool();closeModal();
  for(const field of [...setupFields,$('#initial-ph'),$('#initial-atmosphere'),$('#host-name')])field.value='';
  refreshSetup.forEach(sync=>sync());updateDealHint();
  roomMode=createRoom===true;$('#host-field').hidden=!roomMode||!!account;$('#setup-error').textContent='';
@@ -137,11 +138,11 @@ function openSinglePlayerSetup(createRoom=false){
   $('#setup-subhead').textContent='真人席位为总人数减去 AI 数量，包含房主。';
   $('#start-game').textContent='创建房间 →';
  }
- document.body.dataset.view='setup';$('#landing-screen').classList.add('hidden');$('#setup-screen').classList.remove('hidden');
+ document.body.dataset.view='setup';$('#landing-screen').classList.add('hidden');hide('setup-screen',false);
 }
 function resetToSetup(){if(resultState)return;if(online.identity)return leaveRoom();clearTimeout(aiTimer);openSinglePlayerSetup()}
-function cancelSetup(){if(setupOrigin==='game'&&state){$('#setup-screen').classList.add('hidden');document.body.dataset.view='game';render();if(needsResult())scheduleWinner();else if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000);return}$('#setup-screen').classList.add('hidden');showMainMenu()}
-function abandonToStart(){if(!state)return showMainMenu();if(!window.confirm('返回开始界面会放弃当前对局，确定继续吗？'))return;showMainMenu()}
+function cancelSetup(){if(setupOrigin==='game'&&state){hide('setup-screen');document.body.dataset.view='game';render();if(needsResult())scheduleWinner();else if(state.players[actingSeat()].isAI)aiTimer=setTimeout(runAI,1000);return}hide('setup-screen');showMainMenu()}
+async function abandonToStart(){if(!state)return showMainMenu();if(!await confirmAction('返回开始界面会放弃当前对局，确定继续吗？'))return;showMainMenu()}
 function showMainMenu(){
  clearTimeout(aiTimer);clearResult();closeModal();state=null;envReady=false;members=[];
  for(const id of ['setup-screen','env-modal','winner-screen','last-turn-screen','rules-modal','lobby','join-screen'])hide(id);
@@ -197,7 +198,7 @@ async function enterRoom(config?:Config){
  finally{button.disabled=false}
 }
 async function leaveRoom(){
- if(state?.winner==null&&!confirm('确定离开？房主离开或对局中主动退出会解散房间。'))return;
+ if(state?.winner==null&&!await confirmAction('确定离开？房主离开或对局中主动退出会解散房间。'))return;
  try{await online.send('leave');online.reset();showMainMenu()}catch(error){errorNotice(error)}
 }
 function renderRoom(view:RoomView,id:string,restore=false){
@@ -262,12 +263,13 @@ function render(restore=false){
  renderHand();
  renderCombo();
  panels.refresh();
+ $('#env-reopen').hidden=!(state.envSwitchAvailable&&state.currentPlayer===humanPlayer()&&state.winner===null);
+ $('#end-turn').disabled=state.winner!==null||state.currentPlayer!==humanPlayer()||!envReady;
  layoutPool();painted();
  if(state.burstCount>seenBursts&&state.winner===null){
   seenBursts=state.burstCount;notify(playerName(state.lastBurstPlayer)+' 爆仓，溶液已清空，轮到 '+playerName(state.currentPlayer));
  }
- $('#env-reopen').hidden=!(state.envSwitchAvailable&&state.currentPlayer===humanPlayer()&&state.winner===null);
- $('#end-turn').disabled=state.winner!==null||state.currentPlayer!==humanPlayer()||!envReady}
+}
 function humanPlayer(){
  if(state.seat!==undefined)return state.seat;
  return state.players[actingSeat()].isAI?state.players.findIndex(p=>!p.isAI):actingSeat();
@@ -343,6 +345,7 @@ function openCardModal(i:number,keepTab=false){
  const player=humanPlayer();
  if(resultState||!envReady||state.currentPlayer!==player||state.winner!==null||state.pendingDefense)return;
  const c=handOf(player)[i];if(!c)return;
+ if($('#modal').hidden)resetCardContent();
  selectedId=c.id;
  for(const el of document.querySelectorAll<HTMLElement>('#hand .card')){
   el.setAttribute('aria-pressed',String(el.dataset.ids.split(' ').includes(c.id)));
@@ -399,8 +402,11 @@ document.querySelectorAll<HTMLButtonElement>('.quick-values button').forEach(btn
  amountField.value=n.toFixed(2);updateRange(true);
 });
 function closeModal(){
- $('#modal').hidden=true;selectedId=null;
+ setPanelVisible($('#modal'),false);selectedId=null;
  document.querySelectorAll('#hand .card[aria-pressed]').forEach(el=>el.removeAttribute('aria-pressed'));
+ // Keep the outgoing tab intact during its fade. Reset before the next use.
+}
+function resetCardContent(){
  syncMol();$('#stack-select').hidden=true;$('#stack-select').replaceChildren();
  $('#modal .uranium-choice')?.remove();
  $('#study-pane').replaceChildren();cardTab(false);
@@ -419,6 +425,7 @@ function playHuman(){
  }
 }
 function showUraniumChoice(){
+ resetCardContent();
  $('#modal-name').textContent='铀 · 选择升阶目标';
  $('#modal-meta').textContent='效果持续 5 回合';$('#risk-warning').textContent='';
  $('#card-tabs').hidden=$('#split-controls').hidden=$('#play-card').hidden=$('#modal-close').hidden=true;
@@ -532,11 +539,11 @@ $('[data-close="rules-modal"]').onclick=()=>hide('rules-modal');
 $('#end-turn').onclick=()=>{if(state.winner===null&&state.currentPlayer===humanPlayer()&&envReady)submit({type:'end-turn'},{type:'endTurn'})};
 $('#modal-close').onclick=closeModal;
 $('#setup-screen').onclick=e=>{if(e.target===e.currentTarget&&e.currentTarget instanceof HTMLElement&&e.currentTarget.id==='setup-screen')cancelSetup()};
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#setup-screen').classList.contains('hidden'))cancelSetup();else if(!$('#modal').hidden&&!state?.pendingUranium)closeModal()});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;if(!$('#setup-screen').classList.contains('hidden'))cancelSetup();else if(!$('#modal').hidden&&!state?.pendingUranium)closeModal()});
 $('#play-card').onclick=playHuman;
 $('#restart').onclick=async()=>{
  if(online.identity){
-  if(resultState?.winner==null&&!confirm('离开将解散当前房间，确定继续吗？'))return;
+  if(resultState?.winner==null&&!await confirmAction('离开将解散当前房间，确定继续吗？'))return;
   try{await online.send('leave')}catch(error){errorNotice(error)}
   online.reset();
  }
