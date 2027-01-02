@@ -21,12 +21,12 @@ export async function testPort(){
  throw Error('没有空闲测试端口');
 }
 
-export async function withServer(test,{directory,adminPassword=randomBytes(16).toString('hex'),isolated=false}={}){
+export async function withServer(test,{directory,adminPassword=randomBytes(16).toString('hex'),isolated=false,env={}}={}){
  if(!isolated&&process.env.REDOX_TEST_ORIGIN)return test(process.env.REDOX_TEST_ORIGIN);
  const port=await testPort();
  const dataDir=directory||await mkdtemp(join(tmpdir(),'redox-data-'));
  const child=spawn(process.execPath,['--import','tsx','src/server/server.ts'],{
-  env:{...process.env,REDOX_DATA_DIR:dataDir,ADMIN_USERNAME:'test_admin',ADMIN_PASSWORD:adminPassword,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
+  env:{...process.env,REDOX_LIMIT_CREATE:'100',REDOX_LIMIT_JOIN:'100',...env,REDOX_DATA_DIR:dataDir,ADMIN_USERNAME:'test_admin',ADMIN_PASSWORD:adminPassword,PORT:String(port),HOST:'127.0.0.1'},stdio:['ignore','pipe','inherit']});
  try{
   await new Promise((resolve,reject)=>{
    let output='';

@@ -1,6 +1,6 @@
 import {SPECIES_DB,TEMPLATE_WHITELIST,round2} from '../shared/chem-data.ts';
 import {REDOX_REACTIONS} from '../shared/half-reactions.ts';
-import {stableForm} from '../shared/engine.ts';
+import {pairedHundredths,stableForm} from '../shared/engine.ts';
 import type {CombinedReaction,Phase,Species} from '../shared/types.ts';
 
 // REDOX_REACTIONS already passed combineHalfReactions → validateCombined (atoms and charge).
@@ -64,15 +64,18 @@ export class ScenePhysics {
   p.h=Math.round(p.w*1.22);
  }
  private setSpecies(p:Particle,species:string,mol:number){
-  const [formula,ratio]=stableForm(this,species);
-  let amount=round2(mol*ratio);
-  // Match the game bath: two hundredths of Ag+ or Cu+ form one of the oxide.
+  let [formula,ratio]=stableForm(this,species);
+  let amount=round2(mol*ratio),spare=false;
   if(ratio===.5){
-   const units=Math.round(mol*100)+(this.oxideCarry.get(species)??0);
-   amount=Math.floor(units/2)/100;
-   this.oxideCarry.set(species,units%2);
+   const base=this.env.ph==='base';
+   const pair=pairedHundredths(mol,base?this.oxideCarry.get(species):0);
+   amount=pair.amount;
+   if(base)this.oxideCarry.set(species,pair.remainder);
+   else if(!amount){formula='CrO4^2-';amount=.01}
+   else spare=!!pair.remainder;
   }
   p.active=amount>0;
+  if(spare)this.spawn('CrO4^2-',p.x,p.y,-p.vx,p.vy,.01);
   p.formula=formula;p.state=SPECIES_DB[formula].state;p.mol=amount;
   this.size(p);
  }
@@ -82,6 +85,15 @@ export class ScenePhysics {
    if(!p.active)continue;
    this.setSpecies(p,p.formula,p.mol);
    this.contain(p);
+  }
+  if(ph==='acid'){
+   for(const [ion,units] of this.oxideCarry){
+    if(!units)continue;
+    const particle=this.bodies.find(p=>p.active&&p.formula===ion);
+    if(particle)this.setSpecies(particle,ion,round2(particle.mol+.01));
+    else this.spawn(ion,this.width/2,this.height/2,80,0,.01);
+   }
+   this.oxideCarry.clear();
   }
  }
  spawn(species:string,x:number,y:number,vx:number,vy:number,mol=1){
@@ -162,8 +174,8 @@ export class ScenePhysics {
    const share=b.mol/(a.mol+b.mol);
    a.x+=dx*share;a.y+=dy*share;
    a.vx+=(b.vx-a.vx)*share;a.vy+=(b.vy-a.vy)*share;
-   a.mol=round2(a.mol+b.mol);
-   this.size(a);b.active=false;a.ready=false;
+   this.setSpecies(a,a.formula,round2(a.mol+b.mol));
+   b.active=false;a.ready=false;
    return;
   }
   const options=pairs[this.env.ph].get(a.formula)?.get(b.formula);

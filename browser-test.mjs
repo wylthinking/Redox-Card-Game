@@ -52,7 +52,7 @@ async function browser(origin,test){
    await js("document.querySelector('"+selector+"').select()");
    if(value)await send('Input.insertText',{text:value});
    else for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:'Backspace',windowsVirtualKeyCode:8});
-   assert.equal(await js("document.querySelector('"+selector+"').value"),value);
+   assert(await js("document.querySelector('"+selector+"').value")===value,'input value mismatch: '+selector);
   };
   await test({js,click,type,send,wait});
   assert.deepEqual(errors,[]);
@@ -125,6 +125,9 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
   await type('#register-nickname','烧杯');await click('#auth-submit');
   await wait("document.querySelector('#profile-btn').textContent.includes('烧杯')");
   assert(!await visible('#admin-btn'));
+  await click('#profile-btn');await type('#nickname','<img onerror>');await click('#profile-save');
+  await wait("document.querySelector('#profile-btn strong').textContent==='<img onerror>'");
+  assert(await js("!document.querySelector('#profile-btn img')"));
   await click('#profile-btn');await type('#nickname','实验员');
   await type('#signature','电荷 <b>守恒</b>');
   await click('#presets button');await click('#profile-save');
@@ -155,6 +158,47 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
     assert.equal(result.status,200,'System codec failed: '+mime);
    }
   }
+  const newPass=()=>randomBytes(16).toString('hex');
+  const changed=newPass(),replacement=newPass();
+  async function signIn(name,secret){
+   await click('#login-btn');await type('#username',name);await type('#password',secret);
+   await click('#auth-submit');await wait("!document.querySelector('#account-actions').hidden");
+  }
+  async function change(value){
+   await type('#new-password',value);await type('#confirm-password',value);
+   await click('#password-submit');await wait("!document.querySelector('#password-dialog').open");
+  }
+  await click('#profile-btn');await click('#change-password');await type('#current-password',password);
+  await change(changed);await click('#profile-btn');
+  await js("(()=>{const old=window.confirm;window.confirm=()=>true;document.querySelector('#logout-all').click();window.confirm=old})()");
+  await wait("!document.querySelector('#guest-actions').hidden");
+  assert(await js("!localStorage.getItem('redox.account.v1')"));
+  await signIn('test_admin',context.adminPassword);
+  const panel=async()=>{
+   await click('#admin-btn');
+   await wait("!document.querySelector('#admin-settings').disabled&&!!document.querySelector('.reset-password')");
+  };
+  const exitAdmin=async()=>{
+   await click('#admin-dialog .modal-close');await click('#profile-btn');await click('#logout');
+   await wait("!document.querySelector('#guest-actions').hidden");
+  };
+  await panel();await click('.reset-password');await change(replacement);
+  await wait("document.querySelector('#audit-list').textContent.includes('重置密码')");
+  await click('#registrationEnabled');await wait("!document.querySelector('#admin-settings').disabled");
+  await click('#refresh-audit');await wait("document.querySelector('#audit-list').textContent.includes('修改准入')");
+  await exitAdmin();await click('#register-btn');
+  await wait("document.querySelector('#auth-dialog [role=alert]').textContent.includes('关闭注册')");
+  assert(await js("document.querySelector('#auth-submit').disabled"));
+  // The same dialog is reused. Wait for its queued close handler to clear the old form.
+  await js(`new Promise(resolve=>{
+   const dialog=document.querySelector('#auth-dialog');
+   dialog.addEventListener('close',()=>resolve(true),{once:true});
+   dialog.querySelector('.modal-close').click();
+  })`);
+  await signIn('test_admin',context.adminPassword);
+  await panel();await click('#registrationEnabled');await wait("!document.querySelector('#admin-settings').disabled");
+  await exitAdmin();await signIn('test_molecule',replacement);
+  console.log('Account UI passed: text-only nickname, change, logout-all, admin reset, settings, audit, closed registration');
   console.log('Profile passed: register, admin panel, logout, presets, 512 KB limit, WebP crop, PNG and system codecs');
  }
  await click('#online-btn');await click('#create-room-btn');
@@ -496,6 +540,7 @@ await withFrontend(async (origin,context)=>browser(origin,async({js,click,type,s
  await click('#info-tab');
  const halfCount=ph=>js("(async()=> (await import('/src/shared/half-reactions.ts')).HALF_REACTIONS.filter(h=>h.environment==='"+ph+"').length)()");
  assert.equal(await js("document.querySelectorAll('#half-list article').length"),await halfCount('acid'));
+ assert(await js("document.querySelector('#half-list details').textContent.includes('Fe(OH)2 → Fe2+')"));
  await type('#ox-filter','MnO4-');
  assert(await js("document.querySelector('#half-list').innerText.includes('1.51 V')"));
  await type('#ox-filter','');await click('#actions-tab');

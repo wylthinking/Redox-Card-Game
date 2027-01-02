@@ -21,6 +21,10 @@ npm run dev -- --host 127.0.0.1 --strictPort
 - 只想检查项目时，双击 **`check.bat`**，它会依次执行 `npm run check` 和 `npm run self-test`，完成后等待按键。
 - 如果缺少工具、安装失败、端口用尽或服务启动失败，窗口会保留错误信息，按键后退出。检查 Node 和 npm 是否已加入 PATH、网络是否可用或旧服务是否仍在运行。若端口在检测后被抢占，请重新运行脚本。
 
+### 生产发布
+
+在构建机保留开发依赖，按顺序运行 `npm ci --include=dev`、`npm run build`。将同一次构建的 `dist/client`、`dist/server`、`dist/shared`、根目录 `package.json` 和 `check-build.mjs` 一并发布。以独立服务用户运行 `NODE_ENV=production HOST=127.0.0.1 PORT=3100 npm run serve`（Linux）。该命令只启动 Node，使用预构建的页面和服务端，不安装工具。缺失产物请先重新构建。保留根目录 `server.js` 时，`REDOX_SKIP_BUILD=1 npm start` 也走预构建路径。完整步骤见[部署与恢复](DEPLOYMENT.md)。
+
 ### 单个 Node 服务托管构建后的页面
 
 也可在项目目录执行以下任一命令。
@@ -31,7 +35,7 @@ npm start
 node server.js
 ```
 
-这两个命令会自动补齐缺少的编译工具，重新构建前端，再由 Node 同时提供构建后的页面、账号和房间服务。手动打开终端打印的 Node 地址，按 Ctrl+C 停止。此模式不启动 Vite 开发服务器。
+未启用跳过构建时，这两个命令会自动补齐缺少的编译工具，重新构建前端，再由 Node 同时提供构建后的页面、账号和房间服务。手动打开终端打印的 Node 地址，按 Ctrl+C 停止。此模式不启动 Vite 开发服务器。
 
 默认同时绑定 127.0.0.1 和 ::1，依次尝试 3000、3001、3002，若都被占用则尝试 20000–48999 范围的随机空闲端口。端口必须在两个回环地址上都可用。IPv6 不可用时只监听 IPv4。请核对地址栏端口，旧服务可能仍在 3000 运行。
 
@@ -84,17 +88,20 @@ curl.exe http://localhost:5173/api/health
 
 首次启动可同时设置环境变量 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD`。缺少的值由服务端随机生成，仅首次初始化时在终端显示，请当场保存。以后启动不会覆盖管理员或重发密码。首次启动自动生成 32 字节随机 AUTH_SECRET 并以十六进制保存在 `data/secret.json`，后续启动复用。会话文件存 HMAC-SHA256 保护的令牌摘要，升级时自动迁移旧摘要。备份时保留该密钥，密钥丢失后需要重新登录。默认使用项目内的 `data/users.json`、`data/sessions.json` 和 `data/avatars/<用户 UUID>.png`。整个 `data/` 与 `.env*` 已被 Git 忽略。新服务仅提供白名单静态文件。**请勿用其他静态服务器共享含账号数据的目录**。可在启动前用 `REDOX_DATA_DIR` 指定项目外的私有目录，后续启动沿用同一目录。只允许一个服务进程写入同一目录。备份时请妥善保管整个目录。
 
-账号模块在 `src/server/accounts.ts`，头像校验在 `src/server/avatar.ts`，界面逻辑在 `src/client/accounts-ui.ts`。密码使用加盐 scrypt。登录令牌由 32 个随机字节生成，服务端只保存摘要，7 天后过期，登出立即失效。浏览器使用本地存储，请在共享设备上退出账号。默认服务使用本地 HTTP，跨设备传输账号凭据应使用 HTTPS。当前没有聊天、密码找回和跨进程同步。游客可独立入房，禁用针对账号身份。
+账号模块在 `src/server/accounts.ts`，头像校验在 `src/server/avatar.ts`，界面逻辑在 `src/client/accounts-ui.ts`。密码使用加盐 scrypt。登录令牌由 32 个随机字节生成，服务端只保存摘要，7 天后过期，登出立即失效。浏览器使用本地存储，请在共享设备上退出账号。默认服务使用本地 HTTP，跨设备传输账号凭据应使用 HTTPS。个人资料中可更改密码或退出所有设备。账号会话和房间席位相互独立。管理员只能为普通用户重置密码，管理员本人需验证当前密码后自行修改。没有邮件找回、邀请制或跨进程同步。游客建房、入房由管理员分别控制。
 
 ### 账号 API
 
-注册、登录、读取公开资料和读取头像可匿名访问。其余账号接口（包括上传头像）需要 `Authorization: Bearer <账号令牌>`。请求体默认为 JSON，错误响应包含 `error`。
+读取准入配置、注册（开启时）、登录、读取公开资料和读取头像可匿名访问。其余账号接口（包括上传头像）需要 `Authorization: Bearer <账号令牌>`。请求体默认为 JSON，错误响应包含 `error`。
 
 | 接口 | 内容 |
 | --- | --- |
 | POST /api/auth/register | username、password、nickname，成功返回 201 和 user |
 | POST /api/auth/login | username、password，返回 token 和 user |
 | POST /api/auth/logout | 注销当前会话 |
+| GET /api/auth/config | 匿名，返回三个准入布尔值 |
+| POST /api/auth/change-password | currentPassword、newPassword，密码 8–128 位。保留当前账号会话，撤销其他账号会话 |
+| POST /api/auth/logout-all | 撤销全部账号会话，返回 204，保留房间席位 |
 | GET /api/auth/me | 返回当前 user |
 | PATCH /api/auth/profile | nickname、signature 可选，至少一项 |
 | POST /api/auth/avatar | 原始图片字节，返回 avatarUrl、user |
@@ -102,6 +109,17 @@ curl.exe http://localhost:5173/api/health
 | GET /api/users/:id/profile | 公开 nickname、signature、avatarUrl |
 | GET /api/admin/users | 仅管理员，返回 users |
 | PATCH /api/admin/users/:id | 仅管理员，role 取 user、admin、banned，或传 resetProfile 为 true |
+| POST /api/admin/users/:id/reset-password | 仅管理员，newPassword，仅限 user，撤销目标全部账号会话 |
+| GET /api/admin/settings | 仅管理员，返回当前准入配置 |
+| PATCH /api/admin/settings | 仅管理员，提交一个或多个准入布尔字段，返回更新后的配置 |
+| GET /api/admin/audit?limit=100 | 仅管理员，entries 按时间倒序，最多 100 条 |
+| POST /api/csp-report | 匿名浏览器报告，脱敏记录，成功 204 |
+
+`registrationEnabled`、`guestRoomCreation`、`guestRoomJoin` 均默认 true。关闭对应入口返回 403，已有账号仍可登录，持有效账号的玩家不受游客限制。页面从“用户管理”修改设置并刷新审计。准入变化对后续请求生效。
+
+默认按来源 IP 每分钟分别限制登录 10、注册 5、头像 10、建房 10、入房 30、CSP 报告 30。超限返回 429 和 Retry-After，普通 GET 和 SSE 不计次。账号与房间 JSON 上限 8 KiB，CSP 和其他 JSON 16 KiB，按字节计，超限 413。默认最多 300 间房、每房 24 条 SSE、全进程 500 条 SSE，超限 503。15 秒心跳，45 秒未收到心跳或快照时客户端重连。
+
+存储新增 `settings.json`、`meta.json`、`audit.jsonl`、`csp-reports.jsonl`。两种日志各在 2 MiB 轮转，保留上一份。生产环境拒绝已有空用户数组。密钥轮换用一次性 `REDOX_ROTATE_SECRET=1`，保留旧密钥备份并使全部账号会话失效。操作前请阅读[数据保护与轮换](DEPLOYMENT.md)。CSP 只报告，不阻止加载。
 
 头像原图最大 512 KiB。页面使用 FileReader 与 Canvas 居中裁剪 PNG、JPEG、WebP，再提交 128×128 PNG。直接请求头像接口时也须提供 128×128 且不超过 512 KiB 的图片，Content-Type 与实际内容一致。Node 原生处理 8 位非隔行 RGB/RGBA PNG。直接提交 JPEG 或 WebP 时需要 Windows PowerShell 与对应系统解码器，其他环境请用页面上传或直接提交 PNG。头像与文字通过两个接口依次保存。
 
@@ -128,10 +146,11 @@ curl.exe http://localhost:5173/api/health
 
 设置每次打开均留空。数字在失焦或提交时校验。单机对局中取消设置可回到原牌桌，确认开始新游戏才按新参数发牌。
 
-- 基础额度 1.00 mol。每步以两个半反应电子数的最小公倍数 n 乘实际组数 groups。整条连锁求和后四舍五入到 0.01 mol，最多奖励 5.00 mol。环境离子和水不加电子数。塞牌继续按总消耗向下取整，包含环境离子的净消耗或生成量，每人每次最多抽 5 张。
-- 每回合开始可免费确认一次酸碱和气氛，也可维持原环境。当前实现换人时若场上为空气，会先对已有物种进行被动连锁，不自动补充 O₂。确认环境时会转换稳定形态并检查容量。切回极酸不会自动溶解已有沉淀。
+- 基础额度 1.00 mol。每步以两个半反应电子数的最小公倍数 n 乘实际组数 groups。整条连锁求和后四舍五入到 0.01 mol，最多奖励 5.00 mol。环境离子和水不加电子数。塞牌继续按总消耗向下取整，包含环境离子的净消耗或生成量，双人局全给对手、不回流，三人及以上每席每次最多 5 张、最多传一圈。蒸馏、过滤、洗气同样分配。
+- 每回合开始可免费确认一次酸碱和气氛，也可维持原环境。当前实现换人时若场上为空气，会先对已有物种进行被动连锁，不自动补充 O₂。确认环境时会转换稳定形态并检查容量。切回极酸时按[规则 4.3](RULES.md#43-形态转换)恢复 14 对可逆形态，银和一价铜的配对余量归入溶液，铬酸根未配对的 0.01 mol 留在溶液。七项形式水解单向。确认环境不立即跑普通连锁。转换后若超过 15.00 mol 则清溶液并换人，无奖励、不判胜。
+- 确认环境并通过容量检查后、普通主动连锁结束后，剩余单质金属可与 H⁺ 或 H₂O 自发析氢。ΔE° 保留两位后须大于 0.20 V。空气 O₂ 不参与。自发单列 `spontaneous` 记录，不奖励、不塞牌。自发爆仓也取消本次主动收益，不判胜。详见 [规则 5.4](RULES.md#54-环境自发析氢)。
 - 功能牌、被动反应和爆仓均无奖励。溶液只计算带电的水溶物种，排除 H⁺、OH⁻ 和水。恰好 15.00 mol 安全，超过才清空溶液并换人。爆仓本身不判胜。获胜后保留牌桌，可关闭横幅、查看最后回合或导出记录。仅单机终局开放查看全部手牌。联机终局各玩家可独立离开，进行中主动离开会解散房间。
-- 顶栏可打开“对局记录”和“学习面板”两个可拖动浮窗。学习面板提供“可行操作”和“信息”，可筛选当前环境的半反应。点手牌打开的浮窗另有“出牌”和“学习”书签，后者只列与当前牌或其稳定形态相关的内容。E° 始终采用还原电势，氧化半反应按实际失电子方向显示。
+- 顶栏可打开“对局记录”和“学习面板”两个可拖动浮窗。学习面板提供“可行操作”和“信息”，可筛选当前环境的半反应。点手牌打开的浮窗另有“出牌”和“学习”书签，后者按当前稳定形态列出反应，并提示可逆方向和水解规则。E° 始终采用还原电势，氧化半反应按实际失电子方向显示。
 - 对局记录按最新在前显示。终局 CSV 按时间顺序输出，含 UTF-8 BOM。每个反应步骤记录两条半反应、总式、组数、转移电子及物料明细。正常连锁按 `chain` 行统计，连锁爆仓时改看 `burst` 行的累计值和零奖励，不要再累加逐步记录。联机仅导出当前席位可见事件。
 
 单机和联机都按总人数（含 AI）计算每人上限 `min(25, floor(200 / 总人数))`。默认仍为 5 张。改变人数时面板会显示上限和预计余牌，超限时保留输入并提示修改。发牌前会再检查实际库存，不能足额发牌就取消开局。
@@ -169,10 +188,12 @@ curl.exe http://localhost:5173/api/health
 | 命令 | 用途 |
 | --- | --- |
 | `npm run check` | `tsc --noEmit`。禁止隐式 any，异常按 unknown 检查。原有 DOM 和阶段性状态仍未开启严格空值检查。 |
-| `npm run build` | Vite 构建到 `dist/client`，再做类型检查。旧版根层 dist 文件不参与运行。 |
+| `npm run build` | Vite 输出 dist/client，通过类型检查后 tsc 输出 dist/server 和 dist/shared。 |
 | `npm run self-test` | tsx 执行 `src/shared/self-test.ts`，也支持 `node self-test.mjs`。 |
+| `npm run serve` | 单进程托管已构建产物，首次启动前需要 build。 |
+| `npm run bench:snapshot` | 输出单席位快照字节数及环境动作、序列化的平均耗时。 |
 | `npm run test:online` | 真实 HTTP 与 SSE、2–12 席位、权限与隐私、版本、重连、AI、王炸。 |
-| `npm run test:accounts` | 管理员初始化、资料与头像、会话和禁用。 |
+| `npm run test:accounts` | 管理员初始化、资料与头像、会话、密码、禁用、日志、限流、CSP 与存储故障。 |
 | `npm test` | 构建、共享规则、联机及账号回归。 |
 | `npm run test:startup` | 验证 npm 和 Node 入口。在 Windows 上从其他目录启动批处理，模拟前后端端口占用，检查 Vite 入口、代理建房 POST 与 SSE。使用临时数据目录，不弹出浏览器。 |
 | `npm run test:browser` | 先测构建后页面，再用 Vite 实测双客户端、账号、牌桌、滚轮和动效，检查控制台。使用本机 Edge 或 `BROWSER_PATH` 指定的 Chromium。 |

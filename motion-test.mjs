@@ -87,8 +87,12 @@ export async function testMotion({js,click,type,send,wait}){
  await click('#restart');await game();
  await stage("s.hands[0]=[c('MnO4-'),c('Na+')];s.solution=[c('Fe2+',5)];");
  await click('#hand .card');await click('#play-card');
- assert(await js(`['.own .flip strong','.deal.other','.electron','.product.aqueous','.glow','.transfer','.vanish','.play-ghost']
-   .every(sel=>document.querySelector(sel))&&!document.querySelector('.other strong')&&document.querySelector('#hand-size').innerText==='6'`));
+ assert(await js(`['.deal.other','.electron','.product.aqueous','.glow','.transfer','.vanish','.play-ghost']
+   .every(sel=>document.querySelector(sel))&&!document.querySelector('.other strong,.own .flip strong')&&
+   document.querySelector('#hand-size').innerText==='1'&&document.querySelectorAll('.seat b')[1].innerText.startsWith('19 张')`),'双人 14 张全部给对手，不展示对手牌面');
+ await click('#record-btn');
+ assert(await js("document.querySelector('#records').textContent.includes('玩家 2 摸 14 张')"));
+ await click('#record-panel [data-dismiss]');
  await js("Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))");
  assert(await js("!document.querySelector('.fx-node')&&"+pool+".dataset.motion==='paused'"));
  await js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
@@ -181,6 +185,7 @@ export async function testCardPanel({js,click,type,send,wait}){
  await js("window.scrollTo(0,document.documentElement.scrollHeight)");await delay(200);
  await hit('#hand .stack');await delay(170);await hit('#study-tab');
  await checkStudy('base','Fe(OH)2');await delay(170);
+ assert(await js("document.querySelector('#study-pane').textContent.includes('可逆形态')"));
  assert(await js("(()=>{const r=document.querySelector('#modal').getBoundingClientRect();return r.right<=document.documentElement.clientWidth&&r.bottom<=document.querySelector('#hand').getBoundingClientRect().top})()"));
  await hit('#hand .card:nth-child(2)');
  assert.equal(await js("document.querySelector('#modal-name').textContent"),'Cu²⁺');
@@ -203,6 +208,7 @@ export async function testCardPanel({js,click,type,send,wait}){
  assert(await js("!!document.querySelector('#solid-cards [data-formula=\"Fe(OH)2\"]')&&!!document.querySelector('#solution-cards [data-formula=\"Na+\"]')"));
  await click('#end-turn');await js("document.querySelector('#turn-ph').value='acid'");await click('#confirm-env');
  assert(await js("!!document.querySelector('.sweep.acid')"));
+ assert(await js(`!!document.querySelector('#solution-cards [data-formula="Fe2+"]')&&!document.querySelector('#solid-cards [data-formula="Fe(OH)2"]')`));
  await wait("!document.querySelector('.sweep')");
  await stage("s.hands[0]=[c('加钠'),c('通氟'),c('Fe2+')];s.actionPoints=2;s.solution=[c('Na+')];s.solids=[c('S')];s.gases=[c('O2')];");
  await hit('#bomb-btn');
@@ -213,8 +219,9 @@ export async function testCardPanel({js,click,type,send,wait}){
  assert.equal(await js("getComputedStyle(document.querySelector('#env-modal .modal-card')).visibility"),'visible');
  await click('#confirm-env');await click('#record-btn');
  assert(await js("document.querySelector('#records').innerText.includes('王炸')"));
- await stage("s.hands[0]=[c('过滤'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solids=[c('Fe',8)];");
+ await stage("s.hands[0]=[c('过滤'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solids=[c('Cu',8)];");
  await hit('#hand .utility-card');await hit('#play-card');
+ assert(await js("document.querySelector('#defense-text').innerText.includes('8 张')"));
  await hit('#block-btn');await click('#confirm-env');
  assert(await js("document.querySelector('#hand-size').innerText==='1'&&document.querySelector('#deck-count').innerText==='190'"));
  await stage("s.hands[0]=[c('蒸馏'),c('Na+')];s.hands[1]=[c('加钠'),c('通氟'),c('Fe2+')];s.solution=[c('Fe2+',3)];",'acid','1');
@@ -222,7 +229,7 @@ export async function testCardPanel({js,click,type,send,wait}){
  await delay(450);assert(await js("document.querySelector('#reaction-state').innerText.includes('抵挡')"));
  await wait("document.querySelectorAll('.seat b')[1].innerText.startsWith('1 张')");
  assert.equal(await js("document.querySelector('#deck-count').innerText"),'190');
- await stage("s.solution=[c('Fe2+',.01),c('Cl-',10)];s.solids=[c('Fe')];s.gases=[c('O2')];");
+ await stage("s.solution=[c('Fe2+',.01),c('Cl-',10)];s.solids=[c('Cu')];s.gases=[c('O2')];");
  for(const [width,height] of [[320,690],[360,740],[740,360],[768,690],[1366,800],[1920,927]]){
   await size(width,height);await delay(200);
   const cardSizes=await js(`['#hand .card','#solution-cards .species-pill','.zone-cards .species-pill']
@@ -413,9 +420,12 @@ await click('#theme-btn');await click('#sound-btn');
    collisionPair('base','MnO4-','Fe(OH)2').deltaE===1.15&&
    find('MnO4-')?.mol===.67&&find('MnO2')?.mol===.33&&find('Fe(OH)3')?.mol===1;
   w.setPhase('acid');
-  const kept=find('Na+')?.mol===.37&&find('Ag2O')?.mol===.5;
+  const kept=find('Na+')?.mol===.37&&find('Ag+')?.mol===1&&!find('Ag2O')&&find('Fe3+')?.mol===1;
+  w.clear();w.setPhase('base');w.spawn('Ag+',400,250,0,0,.03);w.spawn('CrO4^2-',220,260,0,0,.03);
+  w.setPhase('acid');
+  const remainder=find('Ag+')?.mol===.03&&find('CrO4^2-')?.mol===.01&&find('Cr2O7^2-')?.mol===.01;
   w.clear();w.setPhase('base');
-  return {merged,larger,partial,tiny,converted,potentials,kept,persistent,periodic,varied,fromEdges,exact,overlap,clipped,stopped,resumed,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
+  return {remainder,merged,larger,partial,tiny,converted,potentials,kept,persistent,periodic,varied,fromEdges,exact,overlap,clipped,stopped,resumed,ceiling,gasPair,stacked,again,phases,base:w.spawn('Fe2+',10,10,0,0).formula==='Fe(OH)2'&&
    !!collisionPair('base','Fe(OH)2','CrO4^2-')};
  })()`);
  assert(Object.values(result).every(Boolean),JSON.stringify(result));

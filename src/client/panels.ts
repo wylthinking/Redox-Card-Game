@@ -1,6 +1,7 @@
+import {ENVIRONMENT_FORMS} from '../shared/chem-data.ts';
 import {motionLevel} from './preferences.ts';
 import {exportCSV} from './records.ts';
-import {HALF_REACTIONS,directedHalf} from '../shared/half-reactions.ts';
+import {HALF_REACTIONS,directedHalf,SPONTANEOUS_THRESHOLD} from '../shared/half-reactions.ts';
 import {availableActions,type TableView,type TableAction} from '../shared/engine.ts';
 import type {RecordEvent} from '../shared/types.ts';
 import {actorName,amounts,environmentName,halfText} from '../shared/records.ts';
@@ -79,6 +80,7 @@ export function detailRow(r:RecordEvent,name:(i:number)=>string){
    node('p','ΔE° '+r.deltaE+' V · '+Number(r.groups.toPrecision(6))+' 组 · '+r.electronTransfer.toFixed(2)+' mol e⁻'),
    node('p','消耗　'+amounts(r.consumed)+' mol'),node('p','生成　'+amounts(r.produced)+' mol'));
  }else box.append(node('p',r.text));
+ if(r.type==='spontaneous')box.append(node('small','环境自发 · 无奖励、不塞牌'));
  if(r.burst||r.passive)box.append(node('small',(r.burst?'爆仓':'被动')+' · 无奖励'));
  return box;
 }
@@ -94,7 +96,13 @@ export function initPanels(get:()=>TableView,name:(i:number)=>string,execute:(a:
   const matches=(str:string,input:HTMLInputElement)=>str.toLowerCase().includes(input.value.trim().toLowerCase());
   const halves=all.filter(h=>(!element.value||h.element===element.value)&&matches(h.from,oxidant)&&matches(h.to,reductant));
   el('half-count').textContent=environmentName(s.env)+' · '+halves.length+' / '+all.length+' 条 · E° 为还原电势';
-  el('half-list').replaceChildren(...halves.map(h=>{
+  const note=document.createElement('details');
+  note.append(node('summary','可逆形态 · 当前'+(s.env.ph==='acid'?'极酸':'极碱')+'的转换方向'));
+  for(const [from,[to,k]] of Object.entries(ENVIRONMENT_FORMS[s.env.ph])){
+   note.append(node('p',(k===.5?'2 ':'')+from+' → '+(k===2?'2 ':'')+to));
+  }
+  note.append(node('small','形式水解单向。确认环境或主动连锁结束后，剩余单质金属可与环境自发析氢（ΔE° > '+SPONTANEOUS_THRESHOLD.toFixed(2)+' V），无奖励、不塞牌。'));
+  el('half-list').replaceChildren(note,...halves.map(h=>{
    const item=node('article');item.append(node('strong',h.element+' · '+h.from+' / '+h.to),node('p',halfText(directedHalf(h))));
    return item;
   }));

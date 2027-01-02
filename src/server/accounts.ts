@@ -1,14 +1,14 @@
 import {isAccount,isRole,object} from '../shared/protocol.ts';
 import {createHash,createHmac,randomBytes,randomUUID,scrypt,timingSafeEqual} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {copyFileSync,constants,existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {dir,load,replace,settings,initStore,checkStore,patchSettings,audit,recent} from './store.ts';
+import {ApiError,ensure,readBody,readJson,reply,fail} from './http.ts';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Account,Profile,RoomProfile} from '../shared/types.ts';
 import {decodeAvatar} from './avatar.ts';
 
 import type {User,Session} from './types.ts';
-const dir=resolve(process.env.REDOX_DATA_DIR||fileURLToPath(new URL('../../data/',import.meta.url)));
 const usersFile=join(dir,'users.json'),sessionFile=join(dir,'sessions.json');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const avatarFile=(user:User)=>join(dir,'avatars',user.id+'.png');
@@ -20,22 +20,6 @@ let authSecret:Buffer;
 const keyedDigest=(hash:string)=>'v1:'+createHmac('sha256',authSecret).update(hash).digest('hex');
 const digest=(token:string)=>keyedDigest(createHash('sha256').update(token).digest('hex'));
 let users:User[]=[],sessions:Session[]=[];
-class ApiError extends Error{
- readonly status:number;
- constructor(message:string,status=400){super(message);this.status=status}
-}
-function ensure(ok:unknown,message:string,status=400):asserts ok{
- if(!ok)throw new ApiError(message,status);
-}
-// Mutations in this single-process store are synchronous between awaits.
-// Never truncate the previous JSON file before the replacement is complete.
-function replace(file:string,body:Buffer|string){
- const temp=file+'.'+randomUUID()+'.tmp';
- try{
-  writeFileSync(temp,body,{flag:'wx',mode:0o600});
-  renameSync(temp,file);
- }finally{rmSync(temp,{force:true})}
-}
 function saveUsers(next:User[]){
  replace(usersFile,JSON.stringify(next,null,2));users=next;
 }
@@ -65,10 +49,12 @@ function derive(password:unknown,salt:string){
   scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(error,key)=>error?reject(error):resolve(key));
  });
 }
-async function makeUser(username:string,password:unknown,nickname:string,role:Account['role']):Promise<User>{
+async function passwordHash(password:unknown){
  const salt=randomBytes(16).toString('hex');
- const hash=await derive(password,salt);
- return {id:randomUUID(),username,passwordHash:'scrypt:'+salt+':'+hash.toString('hex'),
+ return 'scrypt:'+salt+':'+(await derive(password,salt)).toString('hex');
+}
+async function makeUser(username:string,password:unknown,nickname:string,role:Account['role']):Promise<User>{
+ return {id:randomUUID(),username,passwordHash:await passwordHash(password),
   nickname,signature:'',avatarUrl:'',role,createdAt:new Date().toISOString(),lastLoginAt:null};
 }
 function createOnce(file:string,contents:string){
@@ -87,9 +73,9 @@ export function prepareLocalData(){
  createOnce(sessionFile,'[]');
 }
 export async function initAccounts(){
- prepareLocalData();
- const accounts:unknown=JSON.parse(readFileSync(usersFile,'utf8'));
- const saved:unknown=JSON.parse(readFileSync(sessionFile,'utf8'));
+ checkStore();
+ const accounts:unknown=existsSync(usersFile)?load('users.json'):[];
+ const saved:unknown=existsSync(sessionFile)?load('sessions.json'):[];
  if(!Array.isArray(accounts)||!accounts.every((u:unknown):u is User=>
    object(u)&&isAccount(u)&&uuid.test(u.id)&&typeof u.passwordHash==='string'&&/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(u.passwordHash)))
   throw Error('账号文件格式无效，未覆盖原文件');
@@ -97,6 +83,12 @@ export async function initAccounts(){
    object(s)&&typeof s.accountId==='string'&&uuid.test(s.accountId)&&typeof s.digest==='string'&&
    /^(?:v1:)?[a-f0-9]{64}$/.test(s.digest)&&Number.isSafeInteger(s.expiresAt)))
   throw Error('会话文件格式无效，未覆盖原文件');
+ if(process.env.NODE_ENV==='production'&&existsSync(usersFile)&&accounts.length===0&&process.env.REDOX_ALLOW_EMPTY_USER_STORE!=='1')
+  throw Error('生产用户库为空，已停止初始化，请先核对备份和目录');
+ const rotate=process.env.REDOX_ROTATE_SECRET==='1';
+ if(rotate&&!existsSync(secretFile))throw Error('轮换需要已有 secret.json');
+ prepareLocalData();
+ initStore();
  users=accounts;
  sessions=saved;
  if(!users.length){
@@ -106,6 +98,22 @@ export async function initAccounts(){
   saveUsers([admin]);
   if(!process.env.ADMIN_USERNAME||!process.env.ADMIN_PASSWORD)
    console.log('首次管理员（仅显示一次） '+username+(process.env.ADMIN_PASSWORD?'（密码来自环境变量）':' / '+password));
+ }
+ if(rotate){
+  delete process.env.REDOX_ROTATE_SECRET;
+  try{
+   const next=randomBytes(32);
+   copyFileSync(secretFile,join(dir,'secret.previous-'+Date.now()+'.json'),constants.COPYFILE_EXCL);
+   saveSessions([]);
+   replace(secretFile,JSON.stringify({AUTH_SECRET:next.toString('hex')}));
+   authSecret=next;
+  }catch(error){
+   audit('system',null,'rotate-secret',null,null,'failure');
+   throw error;
+  }
+  audit('system',null,'rotate-secret');
+  console.info('已轮换会话密钥，旧账号会话已清空');
+  return;
  }
  saveSessions(sessions.map(s=>/^[a-f0-9]{64}$/.test(s.digest)?{...s,digest:keyedDigest(s.digest)}:s));
 }
@@ -132,33 +140,71 @@ export function roomProfile(token:unknown):RoomProfile{
 export function accountEnabled(id:string){
  return users.some(u=>u.id===id&&u.role!=='banned');
 }
-async function readBody(req:IncomingMessage,max:number){
- if(Number(req.headers['content-length'])>max){req.resume();throw new ApiError('请求体过大',413)}
- const parts:Buffer[]=[];
- let length=0;
- for await(const part of req.iterator({destroyOnReturn:false})){
-  length+=part.length;
-  if(length>max){req.resume();throw new ApiError('请求体过大',413)}
-  parts.push(part);
- }
- return Buffer.concat(parts);
-}
-async function readJson(req:IncomingMessage){
- ensure(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON 请求体',415);
- const body:unknown=JSON.parse((await readBody(req,8192)).toString('utf8'));
- ensure(object(body),'请求格式有误');
- return body;
-}
 export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:string,onBan:(id:string)=>void){
- const json=(data:unknown,status=200)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(data));
+ const json=(data:unknown,status=200)=>reply(res,data,status);
  const method=req.method;
  const token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+ function admin(){
+  const user=authorize(token);
+  ensure(user.role==='admin','需要管理员权限',403);
+  return user;
+ }
+ let operation:{operator:string;target:string|null;action:string}|undefined;
  try{
+  if(method==='GET'&&path==='/api/auth/config')return json(settings);
+  if(path==='/api/admin/settings'){
+   const operator=admin();
+   if(method==='GET')return json(settings);
+   ensure(method==='PATCH','请求方法无效',405);
+   operation={operator:operator.id,target:null,action:'settings'};
+   const body=await readJson(req,8192);
+   admin();
+   patchSettings(body);
+   audit(operator.id,null,'settings',null,null,'success',{...settings});
+   return json(settings);
+  }
+  if(method==='GET'&&path==='/api/admin/audit'){
+   admin();
+   const limit=Number(new URL(req.url,'http://localhost').searchParams.get('limit')??100);
+   ensure(Number.isSafeInteger(limit)&&limit>0,'条数无效');
+   return json({entries:recent(Math.min(limit,100))});
+  }
+  if(method==='POST'&&path==='/api/auth/logout-all'){
+   const user=authorize(token);
+   saveSessions(sessions.filter(s=>s.accountId!==user.id));
+   return json(null,204);
+  }
+  const resetId=path.match(/^\/api\/admin\/users\/([0-9a-f-]{36})\/reset-password$/)?.[1];
+  if(method==='POST'&&(path==='/api/auth/change-password'||resetId)){
+   const operator=resetId?admin():authorize(token);
+   if(resetId)operation={operator:operator.id,target:resetId,action:'reset-password'};
+   const target=resetId?findUser(resetId):operator;
+   if(resetId)ensure(target.role==='user','只能重置普通用户密码',403);
+   const body=await readJson(req,8192);
+   if(!resetId){
+    const [,salt,hash]=operator.passwordHash.split(':');
+    const candidate=await derive(body.currentPassword,salt);
+    ensure(timingSafeEqual(candidate,Buffer.from(hash,'hex')),'当前密码错误');
+   }
+   const hash=await passwordHash(body.newPassword);
+   // Scrypt yields. Check both authority and target version again before saving.
+   if(resetId)admin();else authorize(token);
+   const latest=findUser(target.id);
+   ensure(!resetId||latest.role==='user','只能重置普通用户密码',403);
+   ensure(latest.passwordHash===target.passwordHash,'账号已更新，请重试',409);
+   const keep=resetId?null:digest(token);
+   saveSessions(sessions.filter(s=>s.accountId!==target.id||s.digest===keep));
+   update(latest,{passwordHash:hash});
+   if(resetId)audit(operator.id,latest.id,'reset-password',latest.role,latest.role);
+   return json({ok:true});
+  }
   if(method==='POST'&&(path==='/api/auth/register'||path==='/api/auth/login')){
-   const body=await readJson(req);
+   if(path.endsWith('/register'))ensure(settings.registrationEnabled,'当前已关闭注册',403);
+   const body=await readJson(req,8192);
    const username=usernameOf(body.username);
    if(path.endsWith('/register')){
     const u=await makeUser(username,body.password,clean(body.nickname??Array.from(username).slice(0,20).join(''),20,'昵称'),'user');
+    ensure(settings.registrationEnabled,'当前已关闭注册',403);
     ensure(!users.some(x=>x.username===username),'用户名已被使用',409);
     saveUsers([...users,u]);
     return json({user:safe(u)},201);
@@ -168,6 +214,7 @@ export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:st
    const candidate=await derive(body.password,salt);
    ensure(record&&timingSafeEqual(candidate,Buffer.from(hash,'hex')),'用户名或密码错误',401);
    const user=findUser(record.id);
+   ensure(user.passwordHash===record.passwordHash,'用户名或密码错误',401);
    ensure(user.role!=='banned','账号已禁用',403);
    const loginToken=randomBytes(32).toString('hex');
    const current=update(user,{lastLoginAt:new Date().toISOString()});
@@ -191,7 +238,7 @@ export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:st
   }
   if(method==='PATCH'&&path==='/api/auth/profile'){
    authorize(token);
-   const body=await readJson(req),u=authorize(token);
+   const body=await readJson(req,8192),u=authorize(token);
    ensure(Object.keys(body).length&&Object.keys(body).every(k=>['nickname','signature'].includes(k)),'只能修改昵称和签名');
    const patch:Partial<Profile>={};
    if('nickname' in body)patch.nickname=clean(body.nickname,20,'昵称');
@@ -211,29 +258,34 @@ export async function accountsApi(req:IncomingMessage,res:ServerResponse,path:st
   }
   const adminTarget=path.match(/^\/api\/admin\/users\/([0-9a-f-]{36})$/);
   if(path==='/api/admin/users'||adminTarget){
-   ensure(authorize(token).role==='admin','需要管理员权限',403);
+   admin();
    if(method==='GET'&&!adminTarget)return json({users:users.map(safe)});
    ensure(method==='PATCH'&&adminTarget,'请求方法无效',405);
-   const body=await readJson(req);
-   ensure(authorize(token).role==='admin','需要管理员权限',403);
+   const body=await readJson(req,8192);
+   const operator=admin();
    const target=findUser(adminTarget[1]);
+   operation={operator:operator.id,target:target.id,action:body.resetProfile?'reset-profile':'role'};
    ensure(Object.keys(body).every(k=>k==='role'||k==='resetProfile'),'管理接口只接受角色和资料重置');
    const role='role' in body?body.role:target.role;
    ensure(isRole(role)&&('role' in body||body.resetProfile===true),'请选择角色或重置资料');
    ensure(role==='admin'||target.role!=='admin'||users.some(u=>u.id!==target.id&&u.role==='admin'),'必须保留至少一位管理员',409);
    const reset=body.resetProfile===true;
+   if(role==='banned')saveSessions(sessions.filter(s=>s.accountId!==target.id));
    const updated=update(target,{role,...(reset?{nickname:'玩家',signature:'',avatarUrl:''}:{})});
-   if(role==='banned'){
-    saveSessions(sessions.filter(s=>s.accountId!==target.id));
-    onBan(target.id);
+   if('role' in body){
+    const action=role==='banned'?'ban':target.role==='banned'?'restore':'role';
+    audit(operator.id,target.id,action,target.role,role);
    }
-   if(reset)rmSync(avatarFile(target),{force:true});
+   if(role==='banned')onBan(target.id);
+   if(reset){
+    rmSync(avatarFile(target),{force:true});
+    audit(operator.id,target.id,'reset-profile',target.role,role);
+   }
    return json({user:safe(updated)});
   }
   return json({error:'接口不存在'},404);
  }catch(error){
-  if(error instanceof ApiError)return json({error:error.message},error.status);
-  if(error instanceof SyntaxError)return json({error:'JSON 格式错误'},400);
-  return json({error:'账号操作失败，请检查服务端数据目录'},500);
+  if(operation)audit(operation.operator,operation.target,operation.action,null,null,'failure');
+  fail(req,res,error);
  }
 }

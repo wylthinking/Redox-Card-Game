@@ -27,12 +27,13 @@ async function api(path:string,method='GET',body?:object){
    ...(body?{'Content-Type':blob?body.type:'application/json'}:{})},
   body:blob?body:JSON.stringify(body)
  });
+ if(response.status===204)return {};
  const data:unknown=await response.json();
  if(!object(data))throw Error('账号响应无效');
  if(!response.ok){
   if(response.status===401&&token){
    setAccount(null,'');
-   for(const dialog of [profile,admin])if(dialog.open)dialog.close();
+   for(const dialog of [passwordDialog,profile,admin])if(dialog.open)dialog.close();
    notify('登录已失效，请重新登录');
   }
   throw Error(typeof data.error==='string'?data.error:'账号操作失败');
@@ -64,7 +65,7 @@ export async function initAccountUI(report:(message:string)=>void){
 function face(p:Profile){
  const icon=node('span',p.avatarUrl?'':Array.from(p.nickname)[0]||'客');
  icon.className='portrait';
- if(p.avatarUrl){
+ if(/^\/api\/avatars\/[0-9a-f-]{36}$/.test(p.avatarUrl)){
   const img=new Image();
   img.alt='';img.src=p.avatarUrl;
   img.onerror=()=>{icon.textContent=Array.from(p.nickname)[0]||'客'};
@@ -99,7 +100,9 @@ async function showProfile(p:RoomProfile){
 document.querySelectorAll<HTMLDialogElement>('.account-dialog').forEach(dialog=>{
  dialog.querySelector<HTMLButtonElement>('.modal-close').onclick=()=>dialog.close();
 });
-function openAuth(create:boolean){
+let authVersion=0;
+async function openAuth(create:boolean){
+ const version=++authVersion;
  registering=create;
  error(auth);
  el<HTMLFormElement>('auth-form').reset();
@@ -107,13 +110,21 @@ function openAuth(create:boolean){
  el('register-field').hidden=!create;
  input('password').autocomplete=create?'new-password':'current-password';
  el('auth-submit').textContent=create?'注册并登录':'登录';
+ const submit=el<HTMLButtonElement>('auth-submit');
+ submit.disabled=create;
  auth.showModal();input('username').focus();
+ if(create)try{
+  const config=await api('auth/config');
+  if(version!==authVersion||!auth.open)return;
+  submit.disabled=config.registrationEnabled!==true;
+  if(submit.disabled)error(auth,'当前已关闭注册，请联系管理员。');
+ }catch(e){if(version===authVersion)error(auth,messageOf(e))}
 }
 el('login-btn').onclick=()=>openAuth(false);
 el('register-btn').onclick=()=>openAuth(true);
 auth.onclose=()=>{input('password').value=''};
 el('auth-form').onsubmit=async event=>{
- event.preventDefault();error(auth);
+ event.preventDefault();if(el<HTMLButtonElement>('auth-submit').disabled)return;error(auth);
  const credentials={username:input('username').value.trim(),password:input('password').value};
  const submit=el<HTMLButtonElement>('auth-submit');
  submit.disabled=true;
@@ -215,6 +226,74 @@ logout.onclick=async()=>{
  catch(e){error(profile,messageOf(e))}
 };
 
+const passwordDialog=el<HTMLDialogElement>('password-dialog');
+const passwordForm=el<HTMLFormElement>('password-form');
+const current=input('current-password');
+const sendPassword=el<HTMLButtonElement>('password-submit');
+let target:Account|null=null;
+function openPassword(user:Account|null){
+ target=user;
+ passwordForm.reset();
+ error(passwordDialog);
+ current.disabled=!!target;
+ el('current-field').hidden=!!target;
+ el('password-title').textContent=target?'重置密码 · @'+target.username:'修改密码';
+ el('password-help').textContent=target?'此用户的所有账号会话都会失效。':'修改后只保留当前账号会话。';
+ passwordDialog.showModal();
+ (target?input('new-password'):current).focus();
+}
+passwordDialog.onclose=()=>{passwordForm.reset();target=null};
+el('change-password').onclick=()=>openPassword(null);
+passwordForm.onsubmit=async e=>{
+ e.preventDefault();
+ const newPassword=input('new-password').value,reset=target;
+ if(newPassword!==input('confirm-password').value)return error(passwordDialog,'两次输入的密码不一致');
+ sendPassword.disabled=true;
+ try{
+  if(reset)await api('admin/users/'+reset.id+'/reset-password','POST',{newPassword});
+  else await api('auth/change-password','POST',{currentPassword:current.value,newPassword});
+  passwordDialog.close();
+  if(reset){await refreshAudit();notify('密码已重置')}
+  else{profile.close();notify('密码已更新，其他设备已退出账号')}
+ }catch(e){error(passwordDialog,messageOf(e))}
+ finally{sendPassword.disabled=false}
+};
+el('logout-all').onclick=async()=>{
+ if(!confirm('退出所有设备上的账号？当前房间席位将保留。'))return;
+ try{await api('auth/logout-all','POST');setAccount(null,'');profile.close();notify('所有设备已退出账号')}
+ catch(e){error(profile,messageOf(e))}
+};
+
+const controls=['registrationEnabled','guestRoomCreation','guestRoomJoin'];
+const switches=el<HTMLFieldSetElement>('admin-settings');
+function renderSettings(data:Record<string,unknown>){
+ for(const k of controls){
+  if(typeof data[k]!=='boolean')throw Error('设置响应无效');
+  input(k).checked=data[k];
+ }
+}
+const labels:Record<string,string>={'reset-profile':'重置资料','reset-password':'重置密码',ban:'禁用',restore:'恢复',role:'调整角色',settings:'修改准入设置','rotate-secret':'轮换密钥'};
+async function refreshAudit(){
+ const {entries}=await api('admin/audit?limit=100');
+ if(!Array.isArray(entries))throw Error('记录响应无效');
+ const list=el('audit-list');
+ list.replaceChildren(...entries.map(row=>{
+  const people=[row.operatorId,row.targetId].filter(Boolean).map(s=>s.slice(0,8)).join(' → ');
+  const change=row.previousRole&&row.previousRole!==row.nextRole?' · '+row.previousRole+' → '+row.nextRole:'';
+  return node('li',[new Date(row.time).toLocaleString(),people,labels[row.action]||row.action,row.result==='success'?'成功':'失败'].join(' · ')+change);
+ }));
+ if(!entries.length)list.append(node('li','暂无记录'));
+}
+el('refresh-audit').onclick=()=>refreshAudit().catch(e=>error(admin,messageOf(e)));
+for(const key of controls)input(key).onchange=async()=>{
+ const value=input(key).checked;
+ switches.disabled=true;error(admin);
+ try{renderSettings(await api('admin/settings','PATCH',{[key]:value}))}
+ catch(e){input(key).checked=!value;error(admin,messageOf(e));return}
+ finally{switches.disabled=false}
+ await refreshAudit().catch(e=>error(admin,messageOf(e)));
+};
+
 async function listUsers(){
  const {users}=await api('admin/users');
  if(!Array.isArray(users)||!users.every(isAccount))throw Error('用户列表无效');
@@ -235,17 +314,25 @@ async function listUsers(){
      setAccount(user.role==='banned'?null:user,user.role==='banned'?'':token);
      if(user.role!=='admin'){admin.close();return}
     }
-    await listUsers();
+    if(admin.open)await Promise.all([listUsers(),refreshAudit()]);
    }catch(e){error(admin,messageOf(e));select.value=u.role}
    finally{reset.disabled=select.disabled=false}
   }
   select.onchange=()=>change({role:select.value},'修改角色为'+select.selectedOptions[0].text);
   reset.onclick=()=>change({resetProfile:true},'清空头像、昵称和签名');
-  row.append(node('span',u.nickname+' · @'+u.username),select,reset);
+  const actions=node('div','');actions.className='security-actions';actions.append(reset);
+  if(u.role==='user'){
+   const button=document.createElement('button');
+   button.className='chip reset-password';button.textContent='重置密码';
+   button.onclick=()=>openPassword(u);actions.append(button);
+  }
+  row.append(node('span',u.nickname+' · @'+u.username),select,actions);
   return row;
  }));
 }
 el('admin-btn').onclick=async()=>{
  error(admin);el('admin-users').textContent='';admin.showModal();
- try{await listUsers()}catch(e){error(admin,messageOf(e))}
+ switches.disabled=true;el('audit-list').replaceChildren();
+ try{await Promise.all([listUsers(),refreshAudit(),api('admin/settings').then(renderSettings)]);switches.disabled=false}
+ catch(e){error(admin,messageOf(e))}
 };

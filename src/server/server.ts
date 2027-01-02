@@ -1,4 +1,6 @@
 import {messageOf,object} from '../shared/protocol.ts';
+import {rateLimit,fail,readBody} from './http.ts';
+import {reportPolicy,cspReport} from './csp.ts';
 import {existsSync} from 'node:fs';
 import {accountsApi,initAccounts} from './accounts.ts';
 import {roomsApi,removeBannedMember} from './rooms.ts';
@@ -10,6 +12,7 @@ import {fileURLToPath} from 'node:url';
 
 const publicRoot=new URL('../../dist/client/',import.meta.url);
 if(!existsSync(new URL('index.html',publicRoot))){
+  if(import.meta.url.endsWith('.js'))throw Error('缺少前端产物，请先 npm run build');
   const {build}=await import('vite');
   await build({root:fileURLToPath(new URL('../../',import.meta.url))});
 }
@@ -36,12 +39,18 @@ async function readAsset(url:URL) {
 }
 
 async function handleRequest(req:http.IncomingMessage,res:http.ServerResponse) {
+  res.setHeader('Content-Security-Policy-Report-Only',reportPolicy);
+  res.setHeader('X-Content-Type-Options','nosniff');
   if (req.method==='GET' && req.url.split('?')[0]==='/api/health'){
     res.writeHead(200,{'X-Redox-API':'1','Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({ok:true}));
     return;
   }
   if(req.url.startsWith('/api/')){
     const route=req.url.split('?')[0];
+    rateLimit(req,res,route);
+    if(route==='/api/csp-report'&&req.method==='POST')return cspReport(req,res);
+    if(req.method==='POST'&&['/api/auth/logout','/api/auth/logout-all'].includes(route))await readBody(req,8192);
+    if(!/^\/api\/(?:admin|auth|rooms)(?:\/|$)/.test(route)&&req.headers['content-type']?.startsWith('application/json'))await readBody(req);
     if(route==='/api/rooms'||route.startsWith('/api/rooms/'))return roomsApi(req,res,route);
     return accountsApi(req,res,route,removeBannedMember);
   }
@@ -73,7 +82,7 @@ function hasCode(error:unknown,...codes:string[]){
 }
 function listen(host:string,port:number):Promise<http.Server> {
   return new Promise((resolve,reject)=>{
-    const server=http.createServer(handleRequest);
+    const server=http.createServer((req,res)=>handleRequest(req,res).catch(e=>fail(req,res,e)));
     server.once('error',reject);
     server.listen(port,host,()=>{
       server.off('error',reject);
@@ -117,6 +126,6 @@ async function start() {
   throw Error('未找到可用端口，请设置 PORT。');
 }
 start().catch((error:unknown)=>{
-  console.error('REDOX Lab 启动失败：'+messageOf(error));
+  console.error('REDOX Lab 启动失败：'+(object(error)&&error.code?'请检查存储权限、端口和配置':messageOf(error)));
   process.exitCode=1;
 });

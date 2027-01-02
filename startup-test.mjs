@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,copyFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -82,6 +82,8 @@ async function verifyProxy(base,port){
 async function verify(launcher,first){
  const env={...process.env,REDOX_DATA_DIR:dir,REDOX_LAUNCH:join(root,'start.bat')};
  for(const key of ['ADMIN_PASSWORD','ADMIN_USERNAME','HOST','PORT'])delete env[key];
+ if(launcher==='npm run serve')env.NODE_ENV='production';
+ if(launcher==='npm start'&&!first)env.REDOX_SKIP_BUILD='1';else delete env.REDOX_SKIP_BUILD;
  const batch=launcher.startsWith('call ');
  if(batch)Object.assign(env,{REDOX_NO_OPEN:'1',REDOX_API_PORT:'3000',REDOX_TEST_VITE_CACHE:join(dir,'batch-cache')});
  const child=spawn(launcher,[],{env,cwd:batch?dir:root,shell:true,windowsHide:true,
@@ -130,8 +132,16 @@ async function verify(launcher,first){
  }
 }
 try{
+ for(const f of ['server.js','check-build.mjs','package.json'])await copyFile(join(root,f),join(dir,f));
+ const missing=spawnSync(process.execPath,['server.js'],{cwd:dir,encoding:'utf8',
+  env:{...process.env,REDOX_SKIP_BUILD:'1',REDOX_DATA_DIR:join(dir,'missing')}});
+ assert.equal(missing.status,1);assert.match(missing.stderr,/npm run build/);
  await occupy(3000);
  await verify('npm start',true);
+ const compiled=spawnSync('npm run build',[],{cwd:root,shell:true,windowsHide:true,stdio:'inherit'});
+ assert.equal(compiled.status,0);
+ await verify('npm run serve',false);
+ await verify('npm start',false);
  // Cover both active listeners and Windows reservations (EACCES).
  if(windows)for(let port=5173;port<=5199;port++)await occupy(port);
  if(windows)await verify('call "%REDOX_LAUNCH%"',false);

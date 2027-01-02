@@ -93,6 +93,20 @@ for (const species of Object.values(SPECIES_DB)) {
 export const MANUAL_ONLY_SPECIES=['NaH','NaN3','P2O3','N2O','N2O5','NO2','MnO4^2-'];
 for(const [key,list] of Object.entries(TEMPLATE_WHITELIST))
  TEMPLATE_WHITELIST[key]=list.filter(f=>!MANUAL_ONLY_SPECIES.includes(f));
+// Acid formula -> [base formula, mol per mol of acid form].
+export const REVERSIBLE_FORMS:Record<string,[string,number]>={
+ 'Mg2+':['Mg(OH)2',1],'Fe2+':['Fe(OH)2',1],'Fe3+':['Fe(OH)3',1],
+ 'Cu2+':['Cu(OH)2',1],'Cu+':['Cu2O',.5],'Mn2+':['Mn(OH)2',1],
+ 'Cr3+':['Cr(OH)3',1],'Cr2+':['Cr(OH)2',1],'Ag+':['Ag2O',.5],
+ 'Al3+':['Al(OH)4-',1],'Zn2+':['Zn(OH)4^2-',1],
+ 'SO2':['SO3^2-',1],'H2S':['S2-',1],'Cr2O7^2-':['CrO4^2-',2]
+};
+const acidForms:Record<string,[string,number]>={};
+for(const [acid,[base,ratio]] of Object.entries(REVERSIBLE_FORMS)){
+ acidForms[base]=[acid,1/ratio];
+}
+export const ENVIRONMENT_FORMS={acid:acidForms,base:REVERSIBLE_FORMS};
+
 // Formal hydrolysis in the game's infinite acid/base bath, no redox reward.
 // [aqueous/solid product, formula units per source molecule]
 export const SPECIAL_REACTIONS:Record<string,[string,number]>={

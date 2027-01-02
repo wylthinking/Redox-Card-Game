@@ -66,9 +66,16 @@ class OnlineTransport {
   const controller=this.controller=new AbortController();
   const {signal}=controller;
   while(!signal.aborted){
+   const attempt=new AbortController();
+   let timeout:ReturnType<typeof setTimeout>;
+   function pulse(){
+    clearTimeout(timeout);
+    timeout=setTimeout(()=>attempt.abort(),45000);
+   }
+   pulse();
    try{
     const response=await fetch('/api/rooms/'+identity.code+'/events',{
-     headers:{Authorization:'Bearer '+identity.playerToken},signal});
+     headers:{Authorization:'Bearer '+identity.playerToken},signal:AbortSignal.any([signal,attempt.signal])});
     if([401,403,404].includes(response.status))break;
     if(!response.ok)throw Error('连接失败');
     this.onStatus('');
@@ -79,6 +86,7 @@ class OnlineTransport {
      let boundary;
      while((boundary=buffer.indexOf('\n\n'))>=0){
       const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
+      pulse();
       const row=frame.split('\n').find(line=>line.startsWith('data:'));
       if(!row)continue;
       const view:unknown=JSON.parse(row.slice(5));
@@ -93,7 +101,8 @@ class OnlineTransport {
       this.onUpdate(view,identity.playerId,restore);
      }
     }
-   }catch(error){if(signal.aborted)return;if(!(error instanceof TypeError))console.error(error)}
+   }catch(error){if(signal.aborted)return;if(!attempt.signal.aborted&&!(error instanceof TypeError))this.onStatus('实时连接暂不可用')}
+   finally{clearTimeout(timeout);attempt.abort()}
    if(signal.aborted)return;
    this.onStatus('连接中断，正在重连…');
    await new Promise(resolve=>setTimeout(resolve,1500));

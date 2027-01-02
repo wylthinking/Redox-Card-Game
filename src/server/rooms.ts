@@ -1,4 +1,6 @@
-import {object,isEnvironment,isActionPayload,messageOf} from '../shared/protocol.ts';
+import {settings} from './store.ts';
+import {ApiError,ensure as requireThat,positive,readJson,fail} from './http.ts';
+import {isEnvironment,isActionPayload,messageOf} from '../shared/protocol.ts';
 import {attach,detach,sendEvent,heartbeat} from './sse.ts';
 import type {RoomState} from './types.ts';
 import type {RoomPlayer,ActionPayload,EngineIntent,RoomView,Config} from '../shared/types.ts';
@@ -9,21 +11,20 @@ import {round2} from '../shared/chem-data.ts';
 
 import {accountEnabled,roomProfile} from './accounts.ts';
 
+const maxRooms=positive('MAX_ROOMS',300);
 const rooms=new Map<string,RoomState>();
-function requireThat(ok:unknown,message:string,status=400):asserts ok{
- if(!ok)throw Object.assign(new Error(message),{status});
-}
 function configOf(data:Record<string,unknown>):Config{
  const {playerCount,aiCount,initialHand}=data;
  requireThat(typeof playerCount==='number'&&typeof initialHand==='number','玩家和手牌数量无效');
- validateInitialDeal(playerCount,initialHand);
+ try{validateInitialDeal(playerCount,initialHand)}catch(e){throw new ApiError(messageOf(e))}
  requireThat(typeof aiCount==='number'&&Number.isInteger(aiCount)&&aiCount>=0&&aiCount<playerCount,'AI 数量须为 0 至总人数减 1 的整数');
  requireThat(isEnvironment(data),'环境无效');
  return {playerCount,aiCount,initialHand,ph:data.ph,atmosphere:data.atmosphere};
 }
-function member({nickname,accountToken}:Record<string,unknown>):RoomPlayer{
+function member({nickname,accountToken}:Record<string,unknown>,create:boolean):RoomPlayer{
  const seat={playerId:randomUUID(),playerToken:randomBytes(32).toString('hex'),ready:false};
  if(accountToken!==undefined)return {...seat,...roomProfile(accountToken)};
+ requireThat(create?settings.guestRoomCreation:settings.guestRoomJoin,'当前房间操作需要登录',403);
  if(nickname==null)nickname='';
  requireThat(typeof nickname==='string','昵称须为文本');
  const name=nickname.replace(/[\p{Cc}\p{Cf}]/gu,'').trim();
@@ -45,7 +46,7 @@ function summary(r:RoomState):RoomView{
   phase:r.closed?'closed':r.game?.winner!=null?'result':r.game?'game':'lobby',
   members:r.members.map(({nickname,playerId,ready,seat,accountId,signature,avatarUrl})=>({nickname,playerId,ready,seat,accountId,signature,avatarUrl}))};
 }
-function snapshot(r:RoomState,m:RoomPlayer){
+export function snapshot(r:RoomState,m:RoomPlayer){
  const view=summary(r),s=r.game;
  if(!s||r.closed)return view;
  const {env,solution,gases,solids,players,currentPlayer,direction,actionPoints,winner,round,envSwitchAvailable,burstTriggered,burstCount,lastBurstPlayer,uraniumTurns}=s;
@@ -71,14 +72,15 @@ function publish(r:RoomState,drawCounts:number[]=[]){
  if(s&&s.winner===null&&s.players[s.pendingDefense?.player??s.currentPlayer].isAI){
   r.timer=setTimeout(()=>{
    try{apply(r,nextAIIntent(r.game,r.steps))}
-   catch(error){console.error(error);r.closed=true;publish(r)}
+   catch{console.error('房间 AI 结算异常');r.closed=true;publish(r)}
   },1000);
  }
 }
 function apply(r:RoomState,intent:EngineIntent){
  const previous=r.game.currentPlayer;
  const held=r.game.hands.map(h=>new Set(h.map(c=>c.id)));
- r.game=dispatchIntent(r.game,intent).state;
+ try{r.game=dispatchIntent(r.game,intent).state}
+ catch{throw new ApiError('当前动作无法执行')}
  const drawCounts=r.game.hands.map((h,i)=>h.filter(c=>!held[i].has(c.id)).length);
  r.steps=previous===r.game.currentPlayer?r.steps+1:0;
  publish(r,drawCounts);
@@ -106,7 +108,7 @@ function action(r:RoomState,m:RoomPlayer,a:ActionPayload){
  }
  if(a.type==='bomb')return apply(r,{type:a.type,player,sodiumId:a.sodiumId,fluorineId:a.fluorineId});
  if(a.type==='endTurn')return apply(r,{type:'end-turn'});
- if(a.type!=='utility'&&a.type!=='playCard')throw Error('动作阶段无效');
+ if(a.type!=='utility'&&a.type!=='playCard')throw new ApiError('动作阶段无效');
  const index=s.hands[player].findIndex(c=>c.id===a.cardId);
  requireThat(index>=0,'手牌无效');
  const card=s.hands[player][index];
@@ -130,20 +132,13 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
  try{
   const post=req.method==='POST';
   requireThat(post||req.method==='GET','请求方法无效',405);
-  let body:Record<string,unknown>={};
-  if(post){
-   requireThat(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON');
-   let raw='';req.setEncoding('utf8');
-   for await(const chunk of req){raw+=chunk;requireThat(raw.length<=8192,'请求过长',413)}
-   const value:unknown=JSON.parse(raw||'{}');
-   requireThat(object(value),'请求无效');
-   body=value;
-  }
+  const body=post?await readJson(req,8192):{};
   const match=path.match(/^\/api\/rooms(?:\/([A-Z0-9]{6})(?:\/(join|ready|start|leave|events|action))?)?$/i);
   requireThat(match,'未知接口',404);
   const code=match[1]?.toUpperCase(),op=match[2];
   if(!code&&post){
-   const config=configOf(body),m=member(body);
+   requireThat(rooms.size<maxRooms,'房间已达上限',503);
+   const config=configOf(body),m=member(body,true);
    let id;do{id=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(id));
    const r:RoomState={code:id,config,revision:0,steps:0,members:[m],clients:new Map()};
    rooms.set(id,r);publish(r);
@@ -155,7 +150,7 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
   const humans=r.config.playerCount-r.config.aiCount;
   if(post&&op==='join'){
    requireThat(!r.game&&r.members.length<humans,'房间已满或已开始',409);
-   const m=member(body);
+   const m=member(body,false);
    requireThat(!m.accountId||!r.members.some(x=>x.accountId===m.accountId),'该账号已经入座',409);
    r.members.push(m);publish(r);
    return json({code,playerId:m.playerId,playerToken:m.playerToken});
@@ -196,5 +191,5 @@ export async function roomsApi(req:IncomingMessage,res:ServerResponse,path:strin
    publish(r);
   }
   json({revision:r.revision});
- }catch(error){json({error:error instanceof SyntaxError?'JSON 格式无效':messageOf(error)},object(error)&&typeof error.status==='number'?error.status:400)}
+ }catch(error){fail(req,res,error)}
 }

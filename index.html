@@ -112,7 +112,7 @@
  <button class="play-btn" id="block-btn">王炸抵挡 · 加钠 + 通氟</button>
  <button class="menu-btn" id="accept-btn">接受摸牌</button>
 </div></div>
-<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>按总消耗向下取整塞牌，下家每次最多抽 5 张，超出沿当前方向传递。</li><li>同时拥有加钠、通氟可消耗 2.00 mol 额度打出王炸。清空三区后全员各摸一张。有铀效果时，每人手中随机两种可变价物质分别升至最高、降至最低价。王炸无奖励并结束回合。</li><li>受到其他玩家的非铀功能牌加牌时，可消耗这两张牌抵挡，无需回合额度。抵挡终止该次溢出，独立的全员摸牌只免本人。普通反应塞牌不可抵挡。</li></ul></div></div>
+<div id="rules-modal" class="modal hidden"><div class="modal-card glass rules-card"><button class="modal-close" data-close="rules-modal">×</button><p class="eyebrow">RULEBOOK　/　规则摘要</p><h2>氧化还原牌</h2><ul><li>公共牌库 200 张，每人默认起手 5 张，可选 4–25 张。每人上限为 200 除以总人数（含 AI）向下取整，最多 25 张。8 人各 25 张会发完牌库。</li><li>每回合 1.00 mol 基础额度，物种可按 0.01 mol 拆分。主动连锁奖励等于实际转移的电子 mol 数，每次最多 5.00 mol。功能牌、被动反应和爆仓无奖励。</li><li>环境离子 H⁺/OH⁻ 无限供应，净生成量或消耗量计入总量。水与环境离子均不占容量。</li><li>极碱下金属离子自动沉淀或络合，铝、锌络离子留在溶液。形态转换本身无奖励。</li><li>溶液游离离子超过 15.00 mol 会爆仓并结束回合。</li><li>产物按气体、溶液、沉淀分区，连锁结束后反哺公共牌库。</li><li>主动连锁按总消耗向下取整塞牌。双人局全给对手，三人及以上每席最多 5 张，沿方向传一圈。确认环境或主动连锁结束后，部分单质金属会自发析氢，无奖励、不塞牌。</li><li>同时拥有加钠、通氟可消耗 2.00 mol 额度打出王炸。清空三区后全员各摸一张。有铀效果时，每人手中随机两种可变价物质分别升至最高、降至最低价。王炸无奖励并结束回合。</li><li>受到其他玩家的非铀功能牌加牌时，可消耗这两张牌抵挡，无需回合额度。抵挡终止该次溢出，独立的全员摸牌只免本人。普通反应塞牌不可抵挡。</li></ul></div></div>
 <div id="last-turn-screen" class="winner-screen hidden"><div class="winner-card glass rules-card"><button id="last-turn-close" class="modal-close">×</button><p class="eyebrow">LAST TURN / 对局记录</p><h2>最后回合记录</h2><div id="last-turn-logs" class="logs"></div></div></div>
 
 <dialog class="account-dialog" id="auth-dialog" aria-labelledby="auth-title">
@@ -136,6 +136,7 @@
   <label>昵称<input id="nickname" required placeholder="1–20 字"></label>
   <label>个性签名 <output id="char-count"></output><textarea rows="3" id="signature" placeholder="说说你喜欢的化学反应…"></textarea></label>
   <p role="alert"></p>
+  <div class="security-actions"><button type="button" id="change-password" class="chip">修改密码</button><button type="button" id="logout-all" class="chip">退出所有设备</button></div>
   <div class="account-buttons"><button type="button" id="logout" class="chip">退出登录</button><button class="play-btn" id="profile-save">保存资料</button></div>
  </form>
 </dialog>
@@ -143,10 +144,29 @@
  <button class="modal-close" aria-label="关闭">×</button>
  <p class="eyebrow">REDOX　/　公开资料</p><div id="public-info"></div><p role="alert"></p>
 </dialog>
+<dialog class="account-dialog" id="password-dialog" aria-labelledby="password-title">
+ <button class="modal-close" aria-label="取消">×</button>
+ <p class="eyebrow">REDOX　/　SECURITY</p><h2 id="password-title">修改密码</h2>
+ <form id="password-form">
+  <label id="current-field">当前密码<input id="current-password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+  <label>新密码<input id="new-password" type="password" autocomplete="new-password" placeholder="8–128 个字符" minlength="8" maxlength="128" required></label>
+  <label>确认新密码<input id="confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+  <small id="password-help"></small><p role="alert"></p>
+  <button class="play-btn" id="password-submit">确认修改</button>
+ </form>
+</dialog>
 <dialog class="account-dialog" id="admin-dialog" aria-labelledby="admin-title">
  <button class="modal-close" aria-label="关闭">×</button>
  <p class="eyebrow">REDOX　/　ADMIN</p><h2 id="admin-title">用户管理</h2>
- <p role="alert"></p><section id="admin-users"></section>
+ <p role="alert"></p>
+ <fieldset id="admin-settings"><legend>准入设置</legend>
+  <label><input type="checkbox" id="registrationEnabled">开放注册</label>
+  <label><input type="checkbox" id="guestRoomCreation">游客建房</label>
+  <label><input type="checkbox" id="guestRoomJoin">游客入房</label>
+ </fieldset>
+ <section id="admin-users"></section>
+ <section id="admin-log"><div class="security-actions"><strong>管理记录 · 最近 100 条</strong><button id="refresh-audit" class="chip">刷新</button></div>
+ <ol id="audit-list"></ol></section>
 </dialog>
-<p id="boot-error" role="alert" hidden>游戏模块未加载。请双击 start.bat 或运行 npm start，然后打开本次终端打印的 http://localhost 地址并刷新。</p>
-<script type="module" src="/src/client/main.ts" onerror="document.getElementById('boot-error').hidden=false"></script></body></html>
+<p id="boot-error" role="alert">游戏模块未加载。请双击 start.bat 或运行 npm start，然后打开本次终端打印的 http://localhost 地址并刷新。</p>
+<script type="module" src="/src/client/main.ts"></script></body></html>

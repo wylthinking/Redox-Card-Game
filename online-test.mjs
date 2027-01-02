@@ -1,6 +1,6 @@
 import {isRoomView} from './src/shared/protocol.ts';
 import {bombPair} from './src/shared/bomb.ts';
-import {createGame,makeCard,playCard,uraniumElement} from './src/shared/engine.ts';
+import {createGame,makeCard,playCard,uraniumElement,normalizeSpeciesForEnvironment,setEnvironment} from './src/shared/engine.ts';
 import {recordsCSV} from './src/shared/records.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -110,7 +110,8 @@ await withServer(async origin=>{
    await act({type:'playCard',cardId:peer.state.hands[1][0].id,mol:.1},400);
    await guest.close();
   }
-  const card=view.state.hands[0].find(c=>c.templateType!=='UTILITY');
+  const card=view.state.hands[0].find(c=>['Ag+','Fe2+','Fe3+','Cu+','Cu2+','Cr2O7^2-','Al3+','Zn2+','SO2'].includes(c.species.formula))
+   ??view.state.hands[0].find(c=>c.templateType!=='UTILITY');
   if(card){
    const play={type:'playCard',cardId:card.id};
    for(const mol of [null,0,-.1,.001,1.01,'0.37'])await act({...play,mol},400);
@@ -124,6 +125,24 @@ await withServer(async origin=>{
   assert.deepEqual(await restore.next(),view);await restore.close();
   await act({type:'endTurn'});view=await events.next();
   assert.equal(view.state.currentPlayer,1);
+  if(!aiCount&&card){
+   const expected=createGame(2,4,{ph:'base',atmosphere:'inert'});
+   expected.solution=[makeCard(card.species.formula,.37)];
+   normalizeSpeciesForEnvironment(expected);
+   setEnvironment(expected,'acid','inert');
+   const guest=await stream(members[1]);await guest.next();
+   await act({...env,ph:'acid'},200,members[1]);
+   view=await events.next();
+   const peer=await guest.next();
+   for(const zone of ['solution','solids','gases']){
+    const amounts=s=>s[zone].map(c=>[c.species.formula,c.mol]);
+    assert.deepEqual(amounts(view.state),amounts(expected));
+    assert.deepEqual(peer.state[zone],view.state[zone]);
+   }
+   assert(!('oxideCarry' in view.state)&&!('oxideCarry' in peer.state));
+   assert.deepEqual(peer.state.hands[0],{count:10});
+   await guest.close();
+  }
   if(aiCount){
    for(let i=0;i<2;i++){
     const start=Date.now();view=await events.next();assert(Date.now()-start>=900);

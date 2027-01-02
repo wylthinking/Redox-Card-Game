@@ -1,11 +1,12 @@
 import {isGameState} from './protocol.ts';
-import {REDOX_REACTIONS} from './half-reactions.ts';
+import {REDOX_REACTIONS,SPONTANEOUS_REACTIONS} from './half-reactions.ts';
 import {bombPair,BOMB_COST,canBlock,consumePair,changeValences} from './bomb.ts';
 import type {RecordEvent,PublicState,Card,Choice,Chooser,Config,EngineIntent,GameState,Species,TemplateCard,Environment,CombinedReaction} from './types.ts';
-import {round2,SPECIES_DB,SPECIAL_REACTIONS,MANUAL_ONLY_SPECIES,TEMPLATE_COUNTS,TEMPLATE_WHITELIST,FORMULA_TEMPLATE,UTILITY_CARDS,URANIUM_SPECIES,speciesFor,templateForFormula,ELEMENT_ORDER} from './chem-data.ts';
+import {round2,SPECIES_DB,ENVIRONMENT_FORMS,SPECIAL_REACTIONS,MANUAL_ONLY_SPECIES,TEMPLATE_COUNTS,TEMPLATE_WHITELIST,FORMULA_TEMPLATE,UTILITY_CARDS,URANIUM_SPECIES,speciesFor,templateForFormula,ELEMENT_ORDER} from './chem-data.ts';
 
 export const MAX_SOLUTION_MOL=15, MAX_CHAIN_REWARD=5, DECK_LIMIT=200, BASE_ACTION_POINTS=1;
 const HALF_REACTION_POOL=REDOX_REACTIONS;
+const MAX_CHAIN_STEPS=100;
 const uid=()=>globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`;
 const rand=(n:number)=>Math.floor(Math.random()*n);
 export const makeCard=(formula:string,mol=1,template=templateForFormula(formula)):Card=>({id:uid(),species:{...speciesFor(formula),oxidationStates:{...speciesFor(formula).oxidationStates}},mol:round2(mol),templateType:UTILITY_CARDS.includes(formula)?'UTILITY':(TEMPLATE_COUNTS.element[template]?'ELEMENT':'COMPOUND'),templateName:template});
@@ -60,7 +61,7 @@ export function setEnvironment(state:GameState,ph:Environment['ph'],atmosphere:E
  state.envSwitchAvailable=false;
  log(state,'environment','环境已切换：'+(state.env.ph==='acid'?'极酸':'极碱')+'，'+(state.env.atmosphere==='air'?'空气':'惰性气氛')+'。');
  normalizeSpeciesForEnvironment(state);
- checkOverflow(state,'环境转换');
+ if(!checkOverflow(state,'环境转换'))resolveSpontaneous(state);
  return true;
 }
 function checkOverflow(state:GameState,source:string,extra:Partial<RecordEvent>={}){
@@ -74,51 +75,69 @@ export function areaFor(species:Species){return species.state==='gas'?'gases':sp
 type Area=ReturnType<typeof areaFor>;
 function addToArea(state:GameState,area:Area,card:Card){const existing=state[area].find(item=>item.species.formula===card.species.formula&&item.species.state===card.species.state);if(existing)existing.mol=round2(existing.mol+card.mol);else state[area].push(card)}
 function mergeArea(state:GameState,area:Area){const merged:Card[]=[];for(const card of state[area]){const existing=merged.find(item=>item.species.formula===card.species.formula&&item.species.state===card.species.state);if(existing)existing.mol=round2(existing.mol+card.mol);else merged.push(card)}state[area]=merged}
-const BASE_STABLE_FORMS:Record<string,[string,number]>={
- 'Mg2+':['Mg(OH)2',1],'Fe2+':['Fe(OH)2',1],'Fe3+':['Fe(OH)3',1],
- 'Cu2+':['Cu(OH)2',1],'Cu+':['Cu2O',.5],'Mn2+':['Mn(OH)2',1],
- 'Cr3+':['Cr(OH)3',1],'Cr2+':['Cr(OH)2',1],'Ag+':['Ag2O',.5],
- 'Al3+':['Al(OH)4-',1],'Zn2+':['Zn(OH)4^2-',1],
- 'SO2':['SO3^2-',1],'H2S':['S2-',1],'Cr2O7^2-':['CrO4^2-',2]
-};
+// Apply formal hydrolysis once. Only the acid/base pairs have an inverse.
 export function stableForm(state:{env:Environment},formula:string):[string,number]{
- let [target,factor]=SPECIAL_REACTIONS[formula]||[formula,1];
- if(state.env.ph==='base'&&BASE_STABLE_FORMS[target]){
-  const [base,ratio]=BASE_STABLE_FORMS[target];
-  return [base,factor*ratio];
- }
- return [target,factor];
+ const [source,factor]=SPECIAL_REACTIONS[formula]??[formula,1];
+ const conversion=ENVIRONMENT_FORMS[state.env.ph][source];
+ return conversion?[conversion[0],factor*conversion[1]]:[source,factor];
+}
+export function pairedHundredths(mol:number,carry=0){
+ const units=Math.round(mol*100)+carry;
+ return {amount:Math.floor(units/2)/100,remainder:units%2};
 }
 export function normalizeSpeciesForEnvironment(state:GameState){
  let changed=0;
- for(const area of ['solution','gases','solids'] as const){
+ const base=state.env.ph==='base';
+ // Hydrolysis is one-way. Pool its products before pairing, including CrO3
+ // and any unpaired chromate already on the table.
+ const areas=['solution','gases','solids'] as const;
+ for(const area of areas){
   for(let i=state[area].length-1;i>=0;i--){
    const card=state[area][i],source=card.species.formula;
-   const [target,factor]=stableForm(state,source);
-   if(source===target){
-    const destination=areaFor(card.species);
-    if(destination!==area){
-     state[area].splice(i,1);
-     addToArea(state,destination,card);
-    }
-    continue;
-   }
+   const hydrolysis=SPECIAL_REACTIONS[source];
+   if(!hydrolysis&&areaFor(card.species)===area)continue;
    state[area].splice(i,1);
-   let amount=round2(card.mol*factor);
-   if(factor===.5){
-    // Carry an unpaired hundredth between additions instead of doubling it.
-    const carry=state.oxideCarry??={};
-    const units=Math.round(card.mol*100)+(carry[source]||0);
-    amount=Math.floor(units/2)/100;
-    carry[source]=units%2;
-   }
-   if(amount)addToArea(state,areaFor(speciesFor(target)),makeCard(target,amount,card.templateName));
-   const label=state.env.ph==='base'?'极碱沉淀/络合形态转换':'水解转换';
-   log(state,'passive',label+'：'+source+' '+card.mol.toFixed(2)+' → '+target+' '+amount.toFixed(2)+' mol'+(state.oxideCarry?.[source]?'（余 0.01 mol 待配对）':'')+'，无奖励。');
+   if(!hydrolysis){addToArea(state,areaFor(card.species),card);continue}
+   const [formula,ratio]=hydrolysis;
+   const product=makeCard(formula,card.mol*ratio,card.templateName);
+   addToArea(state,areaFor(product.species),product);
+   log(state,'passive','水解转换：'+source+' '+card.mol.toFixed(2)+' → '+formula+' '+product.mol.toFixed(2)+' mol，无奖励。');
    changed++;
   }
  }
- for(const area of ['solution','solids','gases'] as const)mergeArea(state,area);
+ for(const area of areas)mergeArea(state,area);
+ if(!base&&state.oxideCarry){
+  for(const source of ['Ag+','Cu+']){
+   if(state.oxideCarry[source]!==1)continue;
+   addToArea(state,'solution',makeCard(source,.01));
+   delete state.oxideCarry[source];
+   log(state,'passive','极酸形态转换：未配对的 '+source+' 0.01 mol 归入溶液，无奖励。');
+   changed++;
+  }
+ }
+ for(const area of areas){
+  for(let i=state[area].length-1;i>=0;i--){
+   const card=state[area][i],source=card.species.formula;
+   const conversion=ENVIRONMENT_FORMS[state.env.ph][source];
+   if(!conversion)continue;
+   const [target,factor]=conversion;
+   let amount=round2(card.mol*factor),remainder=0;
+   if(factor===.5){
+    ({amount,remainder}=pairedHundredths(card.mol,base?state.oxideCarry?.[source]:0));
+    if(base){
+     const carry=state.oxideCarry??={};
+     carry[source]=remainder;
+    }else if(!amount)continue; // A single visible chromate hundredth is already normalized.
+   }
+   const original=card.mol;
+   if(!base&&remainder)card.mol=.01;
+   else state[area].splice(i,1);
+   if(amount)addToArea(state,areaFor(speciesFor(target)),makeCard(target,amount,card.templateName));
+   const label=base?'极碱沉淀/络合形态转换':'极酸形态转换';
+   log(state,'passive',label+'：'+source+' '+original.toFixed(2)+' → '+target+' '+amount.toFixed(2)+' mol'+(remainder?'（余 0.01 mol 待配对）':'')+'，无奖励。');
+   changed++;
+  }
+ }
  return changed;
 }
 function ionFactor(state:Pick<GameState,'env'>,species:Species){
@@ -127,12 +146,34 @@ function ionFactor(state:Pick<GameState,'env'>,species:Species){
  return s.state==='aqueous'&&s.charge!==0&&!['H2O','H+','OH-'].includes(formula)?factor:0;
 }
 export function solutionMol(state:Pick<GameState,'env'|'solution'>){
- return round2(state.solution.reduce((sum,c)=>sum+c.mol*ionFactor(state,c.species),0));
+ // Half a dichromate per chromate pair, plus a full ion for an odd hundredth.
+ let total=0,chromate=0;
+ for(const c of state.solution){
+  const factor=ionFactor(state,c.species);
+  if(factor===.5)chromate+=Math.round(c.mol*100);
+  else total+=c.mol*factor;
+ }
+ return round2(total+Math.ceil(chromate/2)/100);
+}
+function chromateCarry(state:Pick<GameState,'solution'>){
+ return state.solution.reduce((sum,c)=>c.species.formula==='CrO4^2-'?sum+Math.round(c.mol*100):sum,0)%2;
 }
 export function projectedSolutionMol(state:Pick<GameState,'env'|'solution'>,species:Species,mol:number){
- return round2(solutionMol(state)+mol*ionFactor(state,species));
+ const factor=ionFactor(state,species);
+ const gain=factor===.5?Math.ceil((Math.round(mol*100)-chromateCarry(state))/2)/100:mol*factor;
+ return round2(solutionMol(state)+gain);
 }
-function addProduct(state:GameState,formula:string,mol:number){if(mol<=0)return;const card=makeCard(formula,mol);addToArea(state,areaFor(card.species),card);if(!FORMULA_TEMPLATE[formula]||MANUAL_ONLY_SPECIES.includes(formula))return;for(let n=0;n<Math.ceil(card.mol);n++)state.deck.unshift({id:uid(),templateType:card.templateType,templateName:card.templateName});while(state.deck.length>DECK_LIMIT)state.deck.shift()}
+type Preview={stock:number};
+function addProduct(state:GameState,formula:string,mol:number,preview?:Preview){
+ if(mol<=0)return;
+ const card=makeCard(formula,mol);
+ addToArea(state,areaFor(card.species),card);
+ if(!FORMULA_TEMPLATE[formula]||MANUAL_ONLY_SPECIES.includes(formula))return;
+ const count=Math.ceil(card.mol);
+ if(preview){preview.stock=Math.min(DECK_LIMIT,preview.stock+count);return}
+ for(let n=0;n<count;n++)state.deck.unshift({id:uid(),templateType:card.templateType,templateName:card.templateName});
+ while(state.deck.length>DECK_LIMIT)state.deck.shift();
+}
 function consumeSpecies(state:GameState,formula:string,mol:number){let remaining=round2(mol);for(const zone of ['solution','gases','solids'] as const)for(let i=state[zone].length-1;i>=0&&remaining>0;i--){const c=state[zone][i];if(c.species.formula!==formula)continue;const taken=Math.min(c.mol,remaining);c.mol=round2(c.mol-taken);remaining=round2(remaining-taken);if(c.mol<=0)state[zone].splice(i,1)}return round2(mol-remaining)}
 function boardAmounts(state:Pick<GameState,'solution'|'gases'|'solids'>){
  const available=new Map<string,number>();
@@ -159,55 +200,119 @@ export function findBestReaction(state:GameState,chooser?:Chooser):Choice|null{
  if(chooser&&options.length>1&&options[0].deltaE===options[1].deltaE)return chooser(options.filter(x=>x.deltaE===options[0].deltaE));
  return options[0]||null;
 }
-function settleOne(state:GameState,{reaction:r,groups,deltaE}:Choice){
- const oxUsed=consumeSpecies(state,r.oxidant,groups*r.oxidantCoef);
+function settleOne(state:GameState,{reaction:r,groups,deltaE}:Choice,preview?:Preview){
+ // H+ is already counted as environmentMol. Solvent water is detail only.
+ const background=r.oxidant===r.environmentIon||r.oxidant==='H2O';
+ const oxUsed=background?0:consumeSpecies(state,r.oxidant,groups*r.oxidantCoef);
  const redUsed=consumeSpecies(state,r.reductant,groups*r.reductantCoef);
  const environmentMol=round2(groups*r.environmentCoef);
  const environmentProduced=round2(groups*r.environmentProductCoef);
  const totalConsumed=round2(oxUsed+redUsed+environmentMol+environmentProduced);
  for(const p of r.products){
-  if(p.species!==r.environmentIon&&p.species!=='H2O')addProduct(state,p.species,round2(groups*p.coef));
+  if(p.species!==r.environmentIon&&p.species!=='H2O')addProduct(state,p.species,round2(groups*p.coef),preview);
  }
  const amounts=(terms:CombinedReaction['products'])=>Object.fromEntries(terms.map(p=>[p.species,round2(groups*p.coef)]));
  return {electronTransfer:round2(r.n*groups),consumed:amounts(r.reactants),produced:amounts(r.products),
   totalConsumed,reaction:r,groups,deltaE,environmentIon:r.environmentIon,environmentMol,environmentProduced,
   waterMol:round2(groups*r.waterCoef),waterProduced:round2(groups*r.waterProductCoef)};
 }
-export function resolveChain(state:GameState,{passive=false,chooser,playedMol,playedCard}:{passive?:boolean;chooser?:Chooser;playedMol?:number;playedCard?:string}={}){
+type PlayContext={playedMol?:number;playedCard?:string};
+function recordReaction(state:GameState,event:ReturnType<typeof settleOne>,type:'reaction'|'passive'|'spontaneous',context:PlayContext){
+ const {groups,deltaE,consumed,produced,electronTransfer,totalConsumed}=event;
+ const {n,oxHalf,redHalf,totalEquation}=event.reaction;
+ const details=['ΔE° '+deltaE+' V',totalEquation];
+ for(const [f,used,made] of [[event.environmentIon,event.environmentMol,event.environmentProduced],['H2O',event.waterMol,event.waterProduced]] as const){
+  if(used||made)details.push((used?'消耗 ':'生成 ')+f+' '+(used||made).toFixed(2)+' mol');
+ }
+ details.push('转移 '+electronTransfer.toFixed(2)+' mol e⁻');
+ const prefix=type==='spontaneous'?'环境自发 · 无奖励、不塞牌 · ':type==='passive'?'空气被动氧化 · ':'';
+ return log(state,type,prefix+details.join('，'),{...context,oxHalf,redHalf,totalEquation,n,groups,deltaE,
+  consumed,produced,electronTransfer,totalConsumed,reward:type==='reaction'?undefined:0,
+  ...(type==='spontaneous'?{actor:'环境'}:{})});
+}
+
+// Only the metal limits these reactions. Never introduce H+, water or O2 as board cards.
+// Return immediately on overflow: checkOverflow has already advanced to another seat.
+function metalReaction(state:GameState,c:Card){
+ return SPONTANEOUS_REACTIONS.find(r=>r.environment===state.env.ph&&r.reductant===c.species.formula);
+}
+function resolveSpontaneous(state:GameState,context:PlayContext={},preview?:Preview){
+ for(let step=0;step<MAX_CHAIN_STEPS;step++){
+  const metal=state.solids.find(c=>metalReaction(state,c));
+  if(!metal)break;
+  const reaction=metalReaction(state,metal);
+  const groups=metal.mol/reaction.reductantCoef;
+  const event=settleOne(state,{reaction,groups,deltaE:reaction.deltaE},preview);
+  normalizeSpeciesForEnvironment(state);
+  if(preview){
+   if(solutionMol(state)>MAX_SOLUTION_MOL)return true;
+   continue;
+  }
+  const row=recordReaction(state,event,'spontaneous',context);
+  if(checkOverflow(state,'环境自发反应',{...context,actor:'环境'})){
+   row.burst=true;
+   return true;
+  }
+ }
+ return false;
+}
+
+type ChainOptions=PlayContext&{passive?:boolean;chooser?:Chooser};
+export function resolveChain(state:GameState,options:ChainOptions={}){
+ return runChain(state,options,false);
+}
+function runChain(state:GameState,{passive=false,chooser,playedMol,playedCard}:ChainOptions,afterPlay:boolean,preview?:Preview):{
+ totalConsumed:number;electronTransfer:number;reward:number;events:ReturnType<typeof settleOne>[];burst?:boolean;
+}{
  let totalConsumed=0,electrons=0;
  const events:ReturnType<typeof settleOne>[]=[];
  const records:RecordEvent[]=[];
- for(let step=0;step<100;step++){
+ const context={playedMol,playedCard};
+ const cancel=()=>{
+  for(const record of records){record.burst=true;record.reward=0}
+  return {totalConsumed,electronTransfer:round2(electrons),reward:0,events,burst:true};
+ };
+ for(let step=0;step<MAX_CHAIN_STEPS;step++){
   const choice=findBestReaction(state,chooser);
   if(!choice)break;
-  const event=settleOne(state,choice);
+  const event=settleOne(state,choice,preview);
   totalConsumed=round2(totalConsumed+event.totalConsumed);
+  electrons+=choice.reaction.n*choice.groups;
   events.push(event);
   normalizeSpeciesForEnvironment(state);
-  const details=['ΔE° '+event.deltaE+' V',event.reaction.name];
-  for(const [f,used,made] of [[event.environmentIon,event.environmentMol,event.environmentProduced],['H2O',event.waterMol,event.waterProduced]] as const){
-   if(used||made)details.push((used?'消耗 ':'生成 ')+f+' '+(used||made).toFixed(2)+' mol');
+  if(preview){
+   if(solutionMol(state)>MAX_SOLUTION_MOL)return cancel();
+   continue;
   }
-  const {n,oxHalf,redHalf,totalEquation}=choice.reaction;
-  electrons+=n*choice.groups;
-  details.push('转移 '+event.electronTransfer.toFixed(2)+' mol e⁻');
-  const {groups,deltaE,consumed,produced,electronTransfer}=event;
-  records.push(log(state,passive?'passive':'reaction',(passive?'空气被动氧化 · ':'')+details.join('，'),
-   {playedMol,playedCard,oxHalf,redHalf,totalEquation,n,groups,deltaE,consumed,produced,electronTransfer,
-    totalConsumed:event.totalConsumed,reward:passive?0:undefined}));
-  if(checkOverflow(state,'连锁产物',{playedCard,playedMol,passive,electronTransfer:round2(electrons),totalConsumed})){
-   for(const record of records){record.burst=true;record.reward=0}
-   return {totalConsumed,electronTransfer:round2(electrons),reward:0,events,burst:true};
-  }
+  records.push(recordReaction(state,event,passive?'passive':'reaction',context));
+  if(checkOverflow(state,'连锁产物',{...context,passive,electronTransfer:round2(electrons),totalConsumed}))return cancel();
  }
+ // Commit the ordinary reward only after the independent metal phase succeeds.
+ if(afterPlay&&resolveSpontaneous(state,context,preview))return cancel();
  const electronTransfer=round2(electrons);
  const reward=passive?0:Math.min(MAX_CHAIN_REWARD,electronTransfer);
- if(events.length)log(state,'chain','连锁 '+events.length+' 步 · 总消耗 '+totalConsumed.toFixed(2)+
+ if(!preview&&events.length)log(state,'chain','连锁 '+events.length+' 步 · 总消耗 '+totalConsumed.toFixed(2)+
   ' mol · 转移 '+electronTransfer.toFixed(2)+' mol e⁻ · 奖励 +'+reward.toFixed(2)+' mol',
-  {actor:passive?'被动':state.players[state.currentPlayer].name,playedCard,playedMol,totalConsumed,electronTransfer,reward,passive});
+  {actor:passive?'被动':state.players[state.currentPlayer].name,...context,totalConsumed,electronTransfer,reward,passive});
  return {totalConsumed,electronTransfer,reward,events};
 }
-function passDraw(state:GameState,fromPlayer:number,count:number){let remaining=Math.max(0,Math.floor(count)),player=(fromPlayer+state.direction+state.hands.length)%state.hands.length,report=[],visited=new Set();while(remaining>0&&!visited.has(player)){visited.add(player);const taken=Math.min(5,remaining);const drawn=drawCards(state,player,taken);report.push({player,count:drawn});if(drawn)log(state,'draw','玩家 '+(player+1)+' 抽取 '+drawn+' 张牌。');remaining-=taken;player=(player+state.direction+state.hands.length)%state.hands.length}return report}
+// Only ordinary penalties and the three area-clearing cards use this route.
+// Global draws (e.g. an active bomb) retain their own one-per-seat rules.
+function penaltyShares(state:GameState,from:number,count:number){
+ const size=state.hands.length,shares:{player:number;count:number}[]=[];
+ let left=Math.floor(count);
+ for(let step=1;step<=size&&left>0;step++){
+  const player=(from+step*state.direction+size)%size;
+  const take=size===2?left:Math.min(5,left);
+  shares.push({player,count:take});
+  left-=take;
+ }
+ return shares;
+}
+function passDraw(state:GameState,fromPlayer:number,count:number){
+ return penaltyShares(state,fromPlayer,count).map(({player,count})=>
+  dealShare(state,'普通反应',player,count,false));
+}
 function checkWinner(state:GameState,p:number){if(state.hands[p].length===0){state.winner=p;log(state,'win',`玩家 ${p+1} 手牌清空，获得胜利。`);return true}return false}
 interface Settlement {
  requiresChoice?:'uranium'|'defense';elements?:{i:number;formula:string;element:string}[];
@@ -235,7 +340,7 @@ export function playCard(state:GameState,player:number,cardId:string,mol:unknown
  addToArea(state,areaFor(played.species),played);
  normalizeSpeciesForEnvironment(state);
  if(checkOverflow(state,'投放',context))return {burst:true,totalConsumed:0,electronTransfer:0,reward:0};
- const chain=resolveChain(state,{chooser,...context});
+ const chain=runChain(state,{chooser,...context},true);
  if(chain.burst)return {...chain,penalty:[]};
  state.actionPoints=round2(state.actionPoints+chain.reward);
  const penalty=passDraw(state,player,chain.totalConsumed);
@@ -263,7 +368,7 @@ export function playBomb(s:GameState,a:EngineIntent & {type:'bomb'}){
  log(s,'utility','王炸 · 加钠 + 通氟，清空溶液 '+zones.solution+'、气体 '+zones.gases+'、沉淀 '+zones.solids+' mol。全员摸 1 张。'+(uranium?'铀效果生效。':''),
   {playedCard:'王炸',playedMol:BOMB_COST,consumed,reward:0,electronTransfer:0,bomb:{kind:'clear',zones,uranium}});
  // Everyone draws before anyone's valence changes, including the initiator.
- for(let i=0;i<s.hands.length;i++)utilityDraw(s,'王炸',i,1);
+ for(let i=0;i<s.hands.length;i++)dealShare(s,'王炸',i,1);
  if(uranium)for(let i=0;i<s.hands.length;i++){
   for(const bomb of changeValences(s,i)){
    if(bomb.kind!=='valence')continue;
@@ -275,19 +380,18 @@ export function playBomb(s:GameState,a:EngineIntent & {type:'bomb'}){
  if(!checkWinner(s,p))advanceTurn(s);
  return {endTurn:true,reward:0,electronTransfer:0};
 }
-function utilityDraw(s:GameState,source:string,target:number,n:number){
+function dealShare(s:GameState,source:string,target:number,n:number,utility=true){
  const count=drawCards(s,target,n);
- log(s,'draw',source+' · 玩家 '+(target+1)+' 摸 '+count+' 张。',{utility:true,playedCard:source,bomb:{kind:'draw',target,count,source}});
+ log(s,'draw',source+' · 玩家 '+(target+1)+' 摸 '+count+' 张。',{utility,playedCard:utility?source:undefined,bomb:{kind:'draw',target,count,source}});
  return {player:target,count};
 }
 function startDraws(s:GameState,utilityIndex:number,kind:string,n:number,global=false,burst=false){
- const rest:{player:number;count:number}[]=[];
  const source=s.currentPlayer,size=s.hands.length;
- for(let step=1;step<=size&&n>0;step++){
+ const rest=global?[]:penaltyShares(s,source,n);
+ if(global)for(let step=1;step<=size&&step<=n;step++){
   const player=(source+step*s.direction+size)%size;
-  if(global&&player===source&&!burst&&s.hands[source].length===1)continue;
-  const count=global?1:Math.min(5,n);
-  rest.push({player,count});n-=count;
+  if(player===source&&!burst&&s.hands[source].length===1)continue;
+  rest.push({player,count:1});
  }
  s.pendingDefense={kind,utilityIndex,global,burst,rest,dealt:[],player:-1,count:0};
  return continueDraws(s);
@@ -300,7 +404,7 @@ function continueDraws(s:GameState):Settlement{
    Object.assign(q,next);
    return {requiresChoice:'defense',penalty:q.dealt};
   }
-  q.dealt.push(utilityDraw(s,q.kind,next.player,next.count));
+  q.dealt.push(dealShare(s,q.kind,next.player,next.count));
  }
  s.pendingDefense=null;
  return finishUtility(s,p,q.utilityIndex,{penalty:q.dealt,burst:q.burst,playedCard:q.kind});
@@ -322,7 +426,7 @@ export function answerDefense(s:GameState,a:EngineIntent & {type:'block'|'accept
    checkWinner(s,target);
    return {winner:target};
   }
- }else q.dealt.push(utilityDraw(s,q.kind,target,q.count));
+ }else q.dealt.push(dealShare(s,q.kind,target,q.count));
  return continueDraws(s);
 }
 function discardUtility(state:GameState,player:number,index:number){
@@ -330,6 +434,7 @@ function discardUtility(state:GameState,player:number,index:number){
  state.discard.push({id:uid(),templateType:'UTILITY',templateName:removed.species.formula});
 }
 
+function clearDrawCount(kind:string,mol:number){return Math.floor(mol)*(kind==='洗气'?2:1)}
 export function playUtility(state:GameState,player:number,index:number):Settlement{
  if(state.currentPlayer!==player||state.winner!==null||state.pendingDefense||state.pendingUranium||
     state.hands[player][index]?.templateType!=='UTILITY')throw Error('功能牌操作无效');
@@ -352,7 +457,7 @@ export function playUtility(state:GameState,player:number,index:number):Settleme
    consumed[f]=round2((consumed[f]||0)+c.mol);
    state.discard.push({id:uid(),templateType:c.templateType,templateName:c.templateName});
   }
-  const count=Math.floor(mol)*(kind==='洗气'?2:1);
+  const count=clearDrawCount(kind,mol);
   log(state,'utility',kind+'清除 '+mol.toFixed(2)+' mol，按溢出规则抽牌。',{...detail,consumed});
   return startDraws(state,index,kind,count);
  }
@@ -448,10 +553,11 @@ export function maxSafeMol(state:Pick<GameState,'env'|'solution'|'actionPoints'>
  const limit=Math.min(card.mol,state.actionPoints);
  if(!factor)return limit;
  const space=Math.max(0,Math.round((MAX_SOLUTION_MOL-capacity)*100));
- return Math.min(limit,Math.floor(space/factor)/100);
+ const units=factor===.5?2*space+chromateCarry(state):Math.floor(space/factor);
+ return Math.min(limit,units/100);
 }
 
-type Match={own:number;other:number;available:number;consumed:number;n:number};
+type Match={own:number;other:number;available:number};
 function matchingPairs(state:{env:Environment},card:Card,amounts:Map<string,number>){
  const [formula,factor]=stableForm(state,card.species.formula);
  const matches:Match[]=[];
@@ -462,7 +568,7 @@ function matchingPairs(state:{env:Environment},card:Card,amounts:Map<string,numb
   matches.push({
    own:(ox?r.oxidantCoef:r.reductantCoef)/factor,
    other:ox?r.reductantCoef:r.oxidantCoef,
-   available,n:r.n,consumed:r.environmentCoef+r.environmentProductCoef+r.oxidantCoef+r.reductantCoef
+   available
   });
  }
  return {matches,existing:(amounts.get(formula)||0)/factor};
@@ -479,23 +585,59 @@ function candidateMols(limit:number,matches:Match[],existing:number){
  }
  return values;
 }
-function estimateAction(state:GameState,player:number,card:Card,mol:number,capacity:number,matches:Match[]){
- const risk=capacity>12?-25:0;
+// Board cards change their mol, never their species, during ordinary/metal previews.
+// No hand, history, deck or turn mutations are needed to test a candidate.
+function previewBoard(s:GameState,env=s.env):GameState{
+ const copy=(cards:Card[])=>cards.map(c=>({...c}));
+ return {...s,env:{...env},logs:[],oxideCarry:{...s.oxideCarry},
+  solution:copy(s.solution),gases:copy(s.gases),solids:copy(s.solids)};
+}
+function estimateAction(state:GameState,player:number,card:Card,mol:number,capacity:number){
  let reactionPotential=Math.min(5,mol*2);
- for(const {own,other,available,consumed,n} of matches){
-  const groups=Math.min(mol/own,available/other);
-  reactionPotential+=Math.min(MAX_CHAIN_REWARD,groups*n)+Math.min(25,Math.floor(groups*consumed));
+ const kind=card.species.formula;
+ if(card.templateType!=='UTILITY'){
+  const board=previewBoard(state);
+  addToArea(board,areaFor(card.species),{...card,mol});
+  normalizeSpeciesForEnvironment(board);
+  if(solutionMol(board)>MAX_SOLUTION_MOL)return -Infinity;
+  const preview={stock:state.deck.length};
+  const chain=runChain(board,{},true,preview);
+  if(chain.burst)return -Infinity;
+  capacity=solutionMol(board);
+  reactionPotential+=chain.reward;
+  const demand=Math.floor(chain.totalConsumed);
+  if(state.hands.length===2){
+   const stock=preview.stock+state.discard.length+Number(mol===card.mol);
+   reactionPotential+=Math.min(demand,stock);
+  }else reactionPotential+=Math.min(25,demand);
+ }else if(state.hands.length===2){
+  const zone=kind==='洗气'?state.gases:kind==='过滤'?state.solids:kind==='蒸馏'&&!state.solids.length?state.solution:null;
+  if(zone){
+   const demand=clearDrawCount(kind,round2(zone.reduce((n,c)=>n+c.mol,0)));
+   reactionPotential+=Math.min(demand,state.deck.length+state.discard.length+zone.length);
+  }
  }
+ const risk=capacity>12?-25:0;
  const win=mol>=card.mol&&state.hands[player].length===1?5000:0;
  const passive=state.env.atmosphere==='air'&&card.species.charge===0?-4:0;
  const weights:Record<string,number>={蒸馏:8,过滤:7,洗气:7,逆转:5,铀:6,通氟:9,加钠:9};
- const utility=weights[card.species.formula]||0;
- return win+risk+reactionPotential+passive+utility;
+ return win+risk+reactionPotential+passive+(weights[kind]||0);
 }
 export function chooseAIEnvironment(state:GameState,player:number):Environment{
  const current=state.env.ph==='acid'?0:1;
  const options:Environment[]=[{ph:state.env.ph,atmosphere:state.env.atmosphere},{ph:current?'acid':'base',atmosphere:state.env.atmosphere},{ph:state.env.ph,atmosphere:state.env.atmosphere==='air'?'inert':'air'}];
- const scored=options.map(option=>{let score=0;if(option.ph==='acid')score+=state.solution.some(c=>c.species.formula.includes('MnO4')||c.species.formula.includes('Cr2O7'))?4:0;if(option.atmosphere==='inert')score+=state.solution.length>5?3:0;return {option,score}}).sort((a,b)=>b.score-a.score);return scored[0].option;
+ const scored=options.flatMap(option=>{
+  const board=previewBoard(state,option);
+  normalizeSpeciesForEnvironment(board);
+  if(solutionMol(board)>MAX_SOLUTION_MOL||resolveSpontaneous(board,{},{stock:state.deck.length}))return [];
+  const capacity=solutionMol(board);
+  let score=0;
+  if(option.ph==='acid'&&board.solution.some(c=>['MnO4-','Cr2O7^2-'].includes(c.species.formula)))score+=4;
+  if(option.atmosphere==='inert'&&board.solution.length>5)score+=3;
+  if(capacity>12)score-=capacity-12;
+  return [{option,score}];
+ });
+ return scored.sort((a,b)=>b.score-a.score)[0]?.option??options[0];
 }
 type AIAction={index:number;score:number}&({type:'bomb';sodiumId:string;fluorineId:string}|{type:'utility'}|{type:'card';mol:number});
 export function* aiCandidates(state:GameState,player:number):Generator<AIAction>{
@@ -512,16 +654,18 @@ export function* aiCandidates(state:GameState,player:number):Generator<AIAction>
   if(seen.has(key))continue;
   seen.add(key);
   if(card.templateType==='UTILITY'){
-   if(state.actionPoints>=1)yield {type:'utility',index,score:estimateAction(state,player,card,0,capacity,[])};
+   if(state.actionPoints>=1)yield {type:'utility',index,score:estimateAction(state,player,card,0,capacity)};
    continue;
   }
   const limit=maxSafeMol(state,card,capacity);
   if(limit<.01)continue;
   const {matches,existing}=matchingPairs(state,card,amounts);
-  const ions=ionFactor(state,card.species);
-  for(const mol of candidateMols(limit,matches,existing)){
-   const score=estimateAction(state,player,card,mol,round2(capacity+ions*mol),matches);
-   yield {type:'card',index,mol,score};
+  const candidates=candidateMols(limit,matches,existing);
+  const space=round2(MAX_SOLUTION_MOL-capacity);
+  if(space>0&&space<limit&&metalReaction(state,card))candidates.add(space);
+  for(const mol of candidates){
+   const score=estimateAction(state,player,card,mol,capacity);
+   if(Number.isFinite(score))yield {type:'card',index,mol,score};
   }
  }
 }

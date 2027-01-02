@@ -56,7 +56,12 @@ export function directedHalf(half:HalfReaction,reverse=false){
  return {id,n,E0,estimated,coefficients,from:reverse?half.to:half.from,to:reverse?half.from:half.to,
   equation:side(1)+' → '+side(-1)};
 }
-export function combineHalfReactions(){
+export const SPONTANEOUS_THRESHOLD=0.20;
+export const METAL_CANDIDATES:readonly string[]=['Na','Mg','Al','Cr','Mn','Fe','Ag','Zn','Cu'];
+
+// Keep background oxidants out of the active, air and start-screen pools.
+// Both paths use the same electron scaling, cancellation and conservation check.
+export function combineHalfReactions(mode:'ordinary'|'spontaneous'='ordinary'){
  const out:CombinedReaction[]=[],seen=new Set();
  for(const environment of ['acid','base'] as const){
   const halves=HALF_REACTIONS.filter(h=>h.environment===environment);
@@ -64,9 +69,13 @@ export function combineHalfReactions(){
   const background=new Set([environmentIon,'H2O']);
   for(const ox of halves)for(const red of halves){
    const oxidant=ox.from,reductant=red.to;
-   if(ox.element===red.element||oxidant===reductant||background.has(oxidant)||background.has(reductant))continue;
+   if(ox.element===red.element||oxidant===reductant||background.has(reductant))continue;
+   if(mode==='spontaneous'){
+    if(oxidant!==(environment==='acid'?'H+':'H2O')||ox.to!=='H2'||
+       reductant!==red.element||!METAL_CANDIDATES.includes(reductant))continue;
+   }else if(background.has(oxidant))continue;
    const deltaE=round2(ox.E0-red.E0);
-   if(deltaE<=0)continue;
+   if(deltaE<=(mode==='spontaneous'?SPONTANEOUS_THRESHOLD:0))continue;
    const electrons=lcm(ox.n,red.n),c:Record<string,number>={};
    for(const [f,v] of Object.entries(ox.coefficients))addCoeff(c,f,v*electrons/ox.n);
    for(const [f,v] of Object.entries(red.coefficients))addCoeff(c,f,-v*electrons/red.n);
@@ -90,3 +99,4 @@ export function combineHalfReactions(){
  return out;
 }
 export const REDOX_REACTIONS=combineHalfReactions();
+export const SPONTANEOUS_REACTIONS=combineHalfReactions('spontaneous');
